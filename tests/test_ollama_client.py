@@ -7,6 +7,8 @@ import json
 import httpx
 import pytest
 import respx
+
+from repo_contrib.models import PersonNarrative
 from repo_contrib.ollama_client import (
     DEFAULT_OLLAMA_BASE_URL,
     DEFAULT_OLLAMA_MODEL,
@@ -14,8 +16,6 @@ from repo_contrib.ollama_client import (
     LocalNarrativeGenerator,
     sanitize_narrative,
 )
-
-from repo_contrib.models import PersonNarrative
 
 CHAT_URL = "http://localhost:11434/api/chat"
 
