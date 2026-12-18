@@ -55,15 +55,30 @@ CLI interactiva 100% local (Windows/Linux/macOS) que:
 - Configuración editable de categorías y bots: `pyyaml`.
 - Testing/calidad: `pytest`, `respx`, `ruff`.
 
-## 3. Reglas de IA local (RTX 5070, 12 GB VRAM)
+## 3. Reglas de IA (proveedor LLM configurable; RTX 5070, 12 GB VRAM)
 
-- **Prohibido** cualquier API de IA en la nube. Toda inferencia contra Ollama local
-  en `http://localhost:11434`, modelo configurable por CLI (por defecto
-  `qwen3.5:9b`).
-- Todos los conteos y porcentajes son **100% deterministas en Python**. El LLM
-  **nunca** calcula porcentajes.
-- El análisis cualitativo de Ollama y todo el contenido del PDF usan SIEMPRE los
-  **nombres asignados** y nunca usernames/emails crudos de GitHub/Git.
+- **Proveedor por defecto: `ollama`** (local, `http://localhost:11434`, modelo por
+  defecto `qwen3.5:9b`, configurable con `--model`).
+- Proveedores opcionales, **solo** si el usuario los elige explícitamente
+  (`--provider` o `llm.provider` en `config/categories_and_bots.yaml`):
+  - `claude-cli`: ejecuta `claude -p --model <modelo>` con `subprocess` (lista de
+    argumentos, nunca `shell=True`) usando la suscripción local de Claude Code.
+    Modelo por defecto `sonnet` (`llm.claude_model`).
+  - `anthropic`: API HTTP `https://api.anthropic.com/v1/messages` con
+    `ANTHROPIC_API_KEY` leída del entorno. Modelo por defecto `claude-sonnet-5-5`
+    (`llm.anthropic_model`).
+- `claude-cli` y `anthropic` son inferencia en la nube: **nunca** se activan por
+  defecto, **nunca** son fallback automático de Ollama y no existe ninguna otra API
+  de IA en la nube. Si un proveedor falla (no instalado, timeout, sin clave, HTTP
+  de error), la narrativa degrada a texto de respaldo y el PDF se genera igualmente.
+- Todos los conteos y porcentajes son **100% deterministas en Python**. Ningún
+  proveedor calcula porcentajes.
+- Los tres proveedores implementan la misma interfaz y pasan por el mismo flujo:
+  el prompt se sanea **antes** de enviarse (sin usernames, emails, alias crudos ni
+  porcentajes) y la respuesta se sanea **después** con el mismo sanitizador
+  determinista.
+- El análisis cualitativo y todo el contenido del PDF usan SIEMPRE los **nombres
+  asignados** y nunca usernames/emails crudos de GitHub/Git.
 
 ## 4. Reglas SDD obligatorias
 
@@ -85,6 +100,11 @@ CLI interactiva 100% local (Windows/Linux/macOS) que:
   y verifica `ollama list` antes de generar; el modelo puede requerir `ollama pull`.
 - Git 2.49.0 en Windows; `core.autocrlf=true` a nivel de repo.
 - Rutas con espacios: siempre `subprocess` con lista de argumentos y ruta absoluta.
+- Con el `.venv` del proyecto activo, `python` apunta a un venv **sin pip ni uv**. Usa
+  el `uv.exe` del Python 3.13 del sistema (`<Python313>\Scripts\uv.exe`) o un shell sin
+  el venv activo.
+- `claude` nativo instalado en `%USERPROFILE%\.local\bin\claude.exe`; se invoca como
+  `["claude", ...]` sin `shell=True` (verificado con `where.exe claude`).
 - No hay `README` ni scripts de tarea: si faltan, el orden es
   `ruff check .` → `pytest` → `python -m uv run --project .`.
 
