@@ -6,6 +6,11 @@ import re
 from datetime import datetime
 from pathlib import Path
 
+import pytest
+from repo_contrib.colors import BOT_GREYS, PALETTE, ContributorColorAssigner
+from repo_contrib.donut import DonutSlice
+
+from repo_contrib import pdf_generator
 from repo_contrib.ingest_models import (
     AuthorIdentity,
     ChangeType,
@@ -269,3 +274,169 @@ def test_write_report_pdf_uses_group_slug_and_timestamp(tmp_path: Path):
     assert path == out_dir / "analisis_contribucion_equipo-alpha_20261218_101530.pdf"
     assert path.exists()
     assert path.read_bytes().startswith(b"%PDF-")
+
+
+# --- ISSUE-07: colores por contribuidor, leyendas y donuts ----------------------
+
+
+class _DonutSpy:
+    """Registra cada bloque donut dibujado: (centro, slices) en orden de aparición."""
+
+    def __init__(self, real) -> None:
+        self.real = real
+        self.calls: list[tuple[str, list[DonutSlice]]] = []
+
+    def __call__(self, pdf, family, slices, *, center_label, **kwargs):
+        self.calls.append((center_label, list(slices)))
+        return self.real(pdf, family, slices, center_label=center_label, **kwargs)
+
+
+@pytest.fixture
+def donut_spy(monkeypatch: pytest.MonkeyPatch) -> _DonutSpy:
+    spy = _DonutSpy(pdf_generator.draw_donut_block)
+    monkeypatch.setattr(pdf_generator, "draw_donut_block", spy)
+    return spy
+
+
+def _ana_only_events():
+    return [_commit("a1", ANA, [_file("src/App.tsx", added=100)])]
+
+
+def test_report_content_maps_consistent_colors_across_sections():
+    report = build_report_content("Equipo Alpha", _analysis(), _narratives())
+
+    expected = ContributorColorAssigner(
+        ["Ana Pérez", "Luis Gómez"],
+        bot_names=["dependabot[bot] [IA/Bot]"],
+    ).as_mapping()
+    assert report.color_by_name == expected
+    assert report.color_by_name["Ana Pérez"] in PALETTE
+    assert report.color_by_name["Luis Gómez"] in PALETTE
+    assert report.color_by_name["Ana Pérez"] != report.color_by_name["Luis Gómez"]
+
+
+def test_bot_color_is_grey_in_section1_only(tmp_path: Path, donut_spy: _DonutSpy):
+    report = build_report_content("Equipo Alpha", _analysis(), _narratives())
+
+    bot_color = report.color_by_name["dependabot[bot] [IA/Bot]"]
+    assert bot_color in BOT_GREYS
+    assert bot_color not in PALETTE
+
+    render_pdf(report, tmp_path / "bots.pdf")
+
+    section1 = next(slices for label, slices in donut_spy.calls if label == "100 %")
+    assert any(slice_.color in BOT_GREYS for slice_ in section1)
+    for label, slices in donut_spy.calls:
+        if label != "100 %":
+            assert all(slice_.color not in BOT_GREYS for slice_ in slices)
+
+
+def test_render_pdf_with_donuts_is_valid_and_non_empty(tmp_path: Path, donut_spy):
+    report = build_report_content("Equipo Alpha", _analysis(), _narratives())
+    output_path = tmp_path / "donuts.pdf"
+
+    render_pdf(report, output_path)
+
+    data = output_path.read_bytes()
+    assert data.startswith(b"%PDF-")
+    assert len(data) > 1000
+    assert data.rstrip().endswith(b"%%EOF")
+    assert donut_spy.calls, "Debe dibujarse al menos un donut"
+
+
+def test_section2_donuts_only_for_active_categories_and_no_bots(
+    tmp_path: Path, donut_spy
+):
+    report = build_report_content("Equipo Alpha", _analysis(), _narratives())
+
+    render_pdf(report, tmp_path / "informe.pdf")
+
+    labels = [label for label, _ in donut_spy.calls]
+    # Sección 1 + categorías con actividad humana (frontend y backend).
+    assert labels == ["100 %", "Frontend", "Backend"]
+
+    section2_slices = [
+        slice_
+        for label, slices in donut_spy.calls
+        if label != "100 %"
+        for slice_ in slices
+    ]
+    assert section2_slices
+    for slice_ in section2_slices:
+        assert slice_.label in {"Ana Pérez", "Luis Gómez"}
+        assert "bot" not in slice_.label.lower()
+        assert slice_.color in PALETTE
+
+
+def test_same_person_same_color_in_section1_and_section2(
+    tmp_path: Path, donut_spy
+):
+    report = build_report_content("Equipo Alpha", _analysis(), _narratives())
+
+    render_pdf(report, tmp_path / "informe.pdf")
+
+    section1 = next(slices for label, slices in donut_spy.calls if label == "100 %")
+    section1_colors = {slice_.label: slice_.color for slice_ in section1}
+    for label, slices in donut_spy.calls:
+        if label == "100 %":
+            continue
+        for slice_ in slices:
+            assert slice_.color == section1_colors[slice_.label]
+            assert slice_.color == report.color_by_name[slice_.label]
+
+
+def test_donut_legend_has_no_usernames_or_emails(tmp_path: Path, donut_spy):
+    report = build_report_content("Equipo Alpha", _analysis(), _narratives())
+
+    render_pdf(report, tmp_path / "informe.pdf")
+
+    for _, slices in donut_spy.calls:
+        for slice_ in slices:
+            assert "@" not in slice_.label
+            assert "ana-dev" not in slice_.label
+            assert "luis-dev" not in slice_.label
+            assert "@" not in slice_.value_text
+
+
+def test_single_contributor_full_ring_pdf_is_valid(tmp_path: Path, donut_spy):
+    analysis = analyze_contributions(
+        _ana_only_events(),
+        identity_mappings=MAPPINGS,
+    )
+    report = build_report_content(
+        "Solo Ana",
+        analysis,
+        [PersonNarrative(assigned_name="Ana Pérez", contributions_summary="Resumen.")],
+    )
+    output_path = tmp_path / "solo.pdf"
+
+    render_pdf(report, output_path)
+
+    assert output_path.read_bytes().startswith(b"%PDF-")
+    section1 = next(slices for label, slices in donut_spy.calls if label == "100 %")
+    assert len(section1) == 1
+    assert section1[0].label == "Ana Pérez"
+    assert section1[0].value == pytest.approx(100.0)
+
+
+def test_many_contributors_render_without_error(tmp_path: Path, donut_spy):
+    events = [
+        _commit(f"c{index}", _author(index), [_file("src/app.py", added=10 + index)])
+        for index in range(12)
+    ]
+    analysis = analyze_contributions(events)
+    report = build_report_content("Grupo Grande", analysis, [])
+
+    output_path = tmp_path / "grande.pdf"
+    render_pdf(report, output_path)
+
+    assert output_path.read_bytes().startswith(b"%PDF-")
+    assert len({color for color in report.color_by_name.values()}) == 12
+
+
+def _author(index: int) -> AuthorIdentity:
+    return AuthorIdentity(
+        name=f"Alumno {index:02d}",
+        email=f"alumno{index}@example.com",
+        username=f"alumno-{index}",
+    )
