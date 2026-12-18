@@ -41,3 +41,16 @@ bots:
     is_bot: true
   - username: "*[bot]*"
     is_bot: true
+
+# Proveedor LLM de la narrativa cualitativa (ISSUE-06). Opcional: si se omite, se usa ollama.
+#   ollama      -> local, http://localhost:11434 (por defecto).
+#   claude-cli  -> claude -p con la suscripción local de Claude Code (servicio en la nube).
+#   anthropic   -> API de Anthropic con ANTHROPIC_API_KEY (servicio en la nube).
+# claude-cli y anthropic solo se usan si se eligen explícitamente (--provider o provider aquí).
+llm:
+  provider: "ollama"
+  model: "qwen3.5:9b"
+  claude_model: "sonnet"
+  anthropic_model: "claude-sonnet-5-5"
+  ollama_url: "http://localhost:11434"
+  timeout_seconds: 120

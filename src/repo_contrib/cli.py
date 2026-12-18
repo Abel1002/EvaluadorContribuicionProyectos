@@ -9,16 +9,12 @@ from rich.console import Console
 from rich.table import Table
 
 from repo_contrib.bot_detector import BotDetector
+from repo_contrib.config import DEFAULT_OLLAMA_MODEL, ConfigLoader, LLMProviderName
 from repo_contrib.identity import IdentityResolver, normalize_name_key
 from repo_contrib.ingest import DEFAULT_CONFIG_PATH, ingest_repository
 from repo_contrib.ingest_models import AuthorIdentity, IngestedEvent, RepoIngestResult
+from repo_contrib.llm_providers import build_narrative_generator
 from repo_contrib.models import CategoryEnum, IdentityMapping, PersonNarrative
-from repo_contrib.ollama_client import (
-    DEFAULT_OLLAMA_BASE_URL,
-    DEFAULT_OLLAMA_MODEL,
-    DEFAULT_OLLAMA_TIMEOUT,
-    LocalNarrativeGenerator,
-)
 from repo_contrib.pdf_generator import build_report_content, write_report_pdf
 from repo_contrib.percentage_engine import (
     AnalysisResult,
@@ -281,11 +277,16 @@ def analyze(
         ...,
         help="URLs de repositorios GitHub a analizar.",
     ),
-    model: str = typer.Option(
-        DEFAULT_OLLAMA_MODEL,
+    provider: LLMProviderName | None = typer.Option(
+        None,
+        "--provider",
+        help="Proveedor LLM: ollama (local, por defecto), claude-cli o anthropic.",
+    ),
+    model: str | None = typer.Option(
+        None,
         "--model",
         "-m",
-        help="Modelo local de Ollama.",
+        help=f"Modelo del proveedor (ollama: {DEFAULT_OLLAMA_MODEL}; claude-cli: sonnet).",
     ),
     out: Path = typer.Option(
         Path("./informes"),
@@ -308,21 +309,22 @@ def analyze(
         "--config",
         help="YAML de categorías y bots.",
     ),
-    ollama_url: str = typer.Option(
-        DEFAULT_OLLAMA_BASE_URL,
+    ollama_url: str | None = typer.Option(
+        None,
         "--ollama-url",
-        help="URL local de Ollama.",
+        help="URL local de Ollama (por defecto la del YAML).",
     ),
-    ollama_timeout: float = typer.Option(
-        DEFAULT_OLLAMA_TIMEOUT,
+    ollama_timeout: float | None = typer.Option(
+        None,
         "--ollama-timeout",
-        help="Timeout de Ollama en segundos.",
+        help="Timeout por llamada al LLM en segundos (por defecto el del YAML).",
     ),
 ) -> None:
     """Analiza repositorios, pide nombres interactivamente y genera el PDF."""
     console = Console()
     try:
         detector = BotDetector.from_yaml(config)
+        llm_config = ConfigLoader.load_from_yaml(config).llm
         mappings: list[IdentityMapping] = []
         ignored_keys: set[str] = set()
         group_name: str | None = None
@@ -370,11 +372,17 @@ def analyze(
             if not row.is_bot
         ]
         narratives: list[PersonNarrative] = []
-        with LocalNarrativeGenerator(
-            base_url=ollama_url,
+        with build_narrative_generator(
+            llm_config,
+            provider=provider,
             model=model,
+            ollama_url=ollama_url,
             timeout=ollama_timeout,
         ) as generator:
+            typer.echo(
+                f"Proveedor LLM: {generator.provider.name} "
+                f"(modelo: {generator.provider.model})"
+            )
             for row in human_rows:
                 context = _narrative_context(row, analysis)
                 tokens = sorted(forbidden.get(row.display_name, set()))
@@ -385,6 +393,8 @@ def analyze(
                         forbidden_tokens=tokens,
                     )
                 )
+            for warning in generator.warnings:
+                typer.echo(f"Advertencia: {warning}")
 
         report = build_report_content(
             group_name or "Grupo",
