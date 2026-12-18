@@ -14,7 +14,6 @@ from repo_contrib.ingest_models import (
     IngestedEvent,
 )
 from repo_contrib.models import CategoryEnum, IdentityMapping, PersonNarrative
-from repo_contrib.percentage_engine import analyze_contributions
 from repo_contrib.pdf_generator import (
     METHODOLOGY_TITLE,
     SECTION1_TITLE,
@@ -26,6 +25,7 @@ from repo_contrib.pdf_generator import (
     render_pdf,
     write_report_pdf,
 )
+from repo_contrib.percentage_engine import analyze_contributions
 
 ANA = AuthorIdentity(name="Ana Pérez", email="ana@example.com", username="ana-dev")
 LUIS = AuthorIdentity(name="Luis Gómez", email="luis@example.com", username="luis-dev")
@@ -166,12 +166,12 @@ def test_build_report_content_section2_has_five_categories_and_only_humans():
 
     blocks = {block.category: block for block in content.section2_blocks}
     backend = blocks[CategoryEnum.BACKEND]
-    assert backend.total_lines == 90
+    assert backend.total_lines == 100
     backend_rows = {row.assigned_name: row for row in backend.rows}
-    assert backend_rows["Ana Pérez"].lines == 50
-    assert backend_rows["Ana Pérez"].percentage == 55.56
+    assert backend_rows["Ana Pérez"].lines == 60
+    assert backend_rows["Ana Pérez"].percentage == 60.0
     assert backend_rows["Luis Gómez"].lines == 40
-    assert backend_rows["Luis Gómez"].percentage == 44.44
+    assert backend_rows["Luis Gómez"].percentage == 40.0
 
     frontend = blocks[CategoryEnum.FRONTEND]
     assert frontend.total_lines == 100

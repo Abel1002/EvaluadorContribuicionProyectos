@@ -22,6 +22,9 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=8.0", "respx", "ruff"]
 
+[project.scripts]
+repo-contrib = "repo_contrib.cli:app"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/repo_contrib"]
 
