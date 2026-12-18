@@ -11,7 +11,8 @@ y genera un informe PDF de contribución de trabajo.
 3. Atribuye cada evento a su autor y detecta bots/IA (Claude, Copilot, Dependabot, etc.).
 4. Pide interactivamente el nombre real asignado de cada contribuidor humano y el nombre del grupo.
 5. Calcula de forma determinista los porcentajes (Python puro, nunca el LLM).
-6. Redacta con Ollama local una narrativa por persona usando solo su nombre asignado.
+6. Redacta una narrativa por persona usando solo su nombre asignado, con el proveedor LLM
+   elegido: Ollama local (por defecto), `claude-cli` o `anthropic` (ver [Proveedor LLM](#proveedor-llm)).
 7. Genera el PDF `analisis_contribucion_<slug_grupo>_YYYYMMDD_HHMMSS.pdf`.
 
 ### Cálculo
@@ -28,6 +29,9 @@ y genera un informe PDF de contribución de trabajo.
 - Python 3.12+ (el sistema puede tener 3.11; uv crea el entorno 3.12+ por su cuenta si hace falta).
 - Git instalado y en el PATH.
 - Ollama en ejecución (`ollama serve`) con el modelo descargado (`ollama pull qwen3.5:9b`).
+  Es el proveedor por defecto.
+- (Opcional) Claude Code instalado y con sesión iniciada (`claude`) para `--provider claude-cli`.
+- (Opcional) `ANTHROPIC_API_KEY` en el entorno para `--provider anthropic`.
 - (Opcional) `GITHUB_TOKEN` para repos privados o para evitar límites de la API de GitHub.
 
 ## Instalación (PowerShell)
@@ -65,6 +69,41 @@ Ayuda completa:
 python -m uv run --project . repo-contrib analyze --help
 ```
 
+### Proveedor LLM
+
+La narrativa cualitativa se elige con `--provider` (o con el bloque `llm:` de
+`config/categories_and_bots.yaml`). Precedencia: `--provider` > YAML > `ollama`.
+
+| Proveedor    | Qué usa                                              | Modelo por defecto |
+|--------------|------------------------------------------------------|--------------------|
+| `ollama`     | Ollama local en `http://localhost:11434` (por defecto) | `qwen3.5:9b`     |
+| `claude-cli` | `claude -p` con tu suscripción local de Claude Code   | `sonnet`           |
+| `anthropic`  | API de Anthropic con `ANTHROPIC_API_KEY`              | `claude-sonnet-5-5`|
+
+**Ejemplo con Ollama local (explícito):**
+
+```powershell
+python -m uv run --project . repo-contrib analyze https://github.com/OWNER/REPO.git --provider ollama --model qwen3.5:9b --out .\informes
+```
+
+**Ejemplo con Claude Code (`claude-cli`):** si no pasas `--model`, se usa `sonnet`
+(`llm.claude_model`). Requiere que `claude` esté instalado y en el PATH.
+
+```powershell
+python -m uv run --project . repo-contrib analyze https://github.com/OWNER/REPO.git --provider claude-cli --out .\informes
+```
+
+Para otro modelo de Claude Code, pásalo con `--model`, por ejemplo `--model opus`.
+
+> **Aviso de privacidad:** `claude-cli` y `anthropic` envían el prompt a un servicio
+> en la nube. El prompt ya va saneado (solo nombres asignados, conteos de líneas por
+> categoría; sin usernames, emails, alias crudos ni porcentajes). Por eso solo se
+> usan si los eliges explícitamente.
+
+Si el proveedor falla (no instalado, timeout, sin clave o error HTTP), la narrativa de
+esa persona usa un texto de respaldo y el PDF se genera igualmente; el aviso se
+muestra en la terminal.
+
 ### Interacción
 
 - Por cada autor humano detectado, escribe su **nombre real asignado**.
@@ -89,7 +128,8 @@ repo-contrib-pdf/
 ├── src/repo_contrib/
 │   ├── cli.py                         # Entrypoint repo-contrib (typer + rich)
 │   ├── pdf_generator.py               # Informe PDF UTF-8 con fpdf2
-│   ├── ollama_client.py               # Narrativa local vía Ollama + sanitizador
+│   ├── llm_providers.py              # Proveedores LLM (ollama / claude-cli / anthropic) + sanitizador
+│   ├── ollama_client.py               # Compatibilidad: LocalNarrativeGenerator (Ollama)
 │   ├── percentage_engine.py           # Cálculo determinista de Secciones 1 y 2
 │   ├── classifier.py                  # Clasificación en las 5 categorías
 │   ├── identity.py                    # Fusión de alias por nombre asignado
@@ -101,6 +141,8 @@ repo-contrib-pdf/
 
 ## Notas
 
-- Toda la IA es local: solo `http://localhost:11434`. No hay APIs de IA en la nube.
+- Por defecto toda la IA es local (`http://localhost:11434`). `claude-cli` y `anthropic`
+  son opcionales, solo con elección explícita, y envían el prompt saneado a la nube.
+- Los porcentajes se calculan siempre en Python; ningún proveedor los calcula.
 - Git se invoca con `subprocess` y listas de argumentos (nunca `shell=True`).
-- Si Ollama no responde en 120 s, la narrativa usa un texto de respaldo y el informe se genera igualmente.
+- Si el proveedor LLM no responde en `llm.timeout_seconds` (120 s por defecto, o `--ollama-timeout`), la narrativa usa un texto de respaldo y el informe se genera igualmente.
