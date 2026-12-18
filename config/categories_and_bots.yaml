@@ -1,0 +1,39 @@
+# Configuración del análisis de contribución.
+# Categorías técnicas y patrones de exclusión de bots/IA.
+
+categories:
+  - name: frontend
+    description: "Interfaces de usuario, componentes y experiencias visuales."
+    weight_multiplier: 1.0
+  - name: backend
+    description: "Servicios, APIs y lógica de negocio que ejecuta el sistema."
+    weight_multiplier: 1.0
+  - name: conexiones_api_servidores
+    description: "Infraestructura, red, servicios remotos y comunicaciones."
+    weight_multiplier: 1.0
+  - name: limpieza_datos
+    description: "Procesamiento, normalización y mantenimiento de datos."
+    weight_multiplier: 1.0
+  - name: ml_ia_automatizaciones
+    description: "Modelos de machine learning, agentes y automatizaciones."
+    weight_multiplier: 1.0
+
+bots:
+  - username: dependabot[bot]
+    is_bot: true
+  - username: renovate[bot]
+    is_bot: true
+  - username: github-actions[bot]
+    is_bot: true
+  - username: pre-commit-ci[bot]
+    is_bot: true
+  - username: semantic-releaser[bot]
+    is_bot: true
+  - username: fossa-bot
+    is_bot: true
+  - username: snyk-bot
+    is_bot: true
+  - username: claude-*
+    is_bot: true
+  - username: copilot-*
+    is_bot: true
