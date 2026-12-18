@@ -5,7 +5,13 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from repo_contrib.config import BotConfig, CategorySchema, ConfigLoader
+from repo_contrib.config import (
+    BotConfig,
+    CategorySchema,
+    ConfigLoader,
+    LLMConfig,
+    LLMProviderName,
+)
 from repo_contrib.models import CategoryEnum
 
 
@@ -145,3 +151,51 @@ def test_bot_matching_detects_known_bots_without_false_negatives(config_path: Pa
     assert wildcard.matches("claude") is True
     assert wildcard.matches("claudedev[bot]") is True
     assert wildcard.matches("ana-dev") is False
+
+
+def test_config_yaml_llm_block_loads_safe_defaults(config_path: Path):
+    """El YAML del proyecto declara el bloque llm con ollama como proveedor por defecto."""
+    config = ConfigLoader.load_from_yaml(config_path)
+
+    assert isinstance(config.llm, LLMConfig)
+    assert config.llm.provider == LLMProviderName.OLLAMA
+    assert config.llm.model == "qwen3.5:9b"
+    assert config.llm.claude_model == "sonnet"
+    assert config.llm.anthropic_model == "claude-sonnet-5-5"
+    assert config.llm.ollama_url == "http://localhost:11434"
+    assert config.llm.timeout_seconds == 120
+
+
+def test_config_without_llm_block_uses_ollama_defaults(minimal_config_yaml: Path):
+    """Si falta el bloque llm, se usan los defaults locales (ollama)."""
+    config = ConfigLoader.load_from_yaml(minimal_config_yaml)
+
+    assert config.llm.provider == LLMProviderName.OLLAMA
+    assert config.llm.timeout_seconds == 120
+
+
+def test_config_llm_block_accepts_claude_cli_provider(tmp_path: Path):
+    path = tmp_path / "llm.yaml"
+    path.write_text(
+        """
+llm:
+  provider: claude-cli
+  claude_model: opus
+  timeout_seconds: 45
+""",
+        encoding="utf-8",
+    )
+
+    config = ConfigLoader.load_from_yaml(path)
+
+    assert config.llm.provider == LLMProviderName.CLAUDE_CLI
+    assert config.llm.claude_model == "opus"
+    assert config.llm.timeout_seconds == 45
+
+
+def test_config_llm_block_rejects_unknown_provider(tmp_path: Path):
+    path = tmp_path / "bad_llm.yaml"
+    path.write_text("llm:\n  provider: openai\n", encoding="utf-8")
+
+    with pytest.raises(ValidationError):
+        ConfigLoader.load_from_yaml(path)

@@ -95,15 +95,17 @@ def _mock_github(
     pulls: list[dict[str, Any]] | None = None,
     events: list[dict[str, Any]] | None = None,
     files_by_pr: dict[int, list[dict[str, Any]]] | None = None,
+    router: Any = respx,
 ) -> None:
-    respx.get(PULLS_URL).mock(
+    """Registra las rutas de GitHub en ``router`` (por defecto el router global de respx)."""
+    router.get(PULLS_URL).mock(
         return_value=httpx.Response(200, json=list(pulls or []))
     )
     for number, files in (files_by_pr or {}).items():
-        respx.get(f"{PULLS_URL}/{number}/files").mock(
+        router.get(f"{PULLS_URL}/{number}/files").mock(
             return_value=httpx.Response(200, json=list(files))
         )
-    respx.get(EVENTS_URL).mock(
+    router.get(EVENTS_URL).mock(
         return_value=httpx.Response(200, json=list(events or []))
     )
 
@@ -547,3 +549,127 @@ def test_cli_hide_bots_excludes_bot_from_section1_and_prompts(
     ]
     assert "IA/Bot" in visible_result.output
     assert len(ollama_route.calls) == 2
+
+
+ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
+
+
+def _single_author_git() -> FakeGit:
+    return FakeGit(
+        records=[
+            _git_record(
+                "sha1",
+                "Ana Dev",
+                "ana@example.com",
+                "2026-01-01T10:00:00+00:00",
+            )
+        ],
+        name_status={"sha1": "A\tsrc/app.py\n"},
+        numstat={"sha1": "100\t0\tsrc/app.py\n"},
+    )
+
+
+def test_help_shows_provider_option():
+    runner = CliRunner()
+
+    result = runner.invoke(app, ["analyze", "--help"])
+
+    assert result.exit_code == 0
+    assert "--provider" in result.output
+    assert "claude-cli" in result.output
+    assert "anthropic" in result.output
+
+
+def test_cli_rejects_unknown_provider(tmp_path: Path):
+    runner = CliRunner()
+
+    result = runner.invoke(
+        app,
+        ["analyze", REPO_URL, "--provider", "openai", "--out", str(tmp_path / "informes")],
+    )
+
+    assert result.exit_code != 0
+
+
+def test_cli_claude_cli_without_model_uses_claude_model(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    fake_git = _single_author_git()
+    claude_calls: list[list[str]] = []
+
+    def fake_run(args, **kwargs):
+        if args and args[0] == "claude":
+            claude_calls.append(list(args))
+            return subprocess.CompletedProcess(
+                args,
+                0,
+                stdout="Ana Pérez ha trabajado en backend.",
+                stderr="",
+            )
+        return fake_git(args, **kwargs)
+
+    monkeypatch.setattr("subprocess.run", fake_run)
+    captured = _capture_reports(monkeypatch)
+    runner = CliRunner()
+
+    with respx.mock:
+        _mock_github()
+        ollama_route = respx.post(OLLAMA_CHAT_URL).mock(side_effect=_ollama_handler)
+        result = runner.invoke(
+            app,
+            [
+                "analyze",
+                REPO_URL,
+                "--provider",
+                "claude-cli",
+                "--out",
+                str(tmp_path / "informes"),
+                "--cache-dir",
+                str(tmp_path / "cache"),
+            ],
+            input="Ana Pérez\nEquipo Alpha\n",
+        )
+
+    assert result.exit_code == 0, result.output
+    assert "claude-cli" in result.output
+    assert claude_calls == [["claude", "-p", "--model", "sonnet"]]
+    assert len(ollama_route.calls) == 0
+    assert len(captured) == 1
+    assert [item.assigned_name for item in captured[0].section3_narratives] == ["Ana Pérez"]
+
+
+def test_cli_anthropic_without_key_generates_pdf_with_fallback(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setattr("subprocess.run", _single_author_git())
+    captured = _capture_reports(monkeypatch)
+    runner = CliRunner()
+
+    with respx.mock(assert_all_called=False) as mock:
+        _mock_github(router=mock)
+        anthropic_route = mock.post(ANTHROPIC_URL).mock(
+            return_value=httpx.Response(200, json={"content": []})
+        )
+        result = runner.invoke(
+            app,
+            [
+                "analyze",
+                REPO_URL,
+                "--provider",
+                "anthropic",
+                "--out",
+                str(tmp_path / "informes"),
+                "--cache-dir",
+                str(tmp_path / "cache"),
+            ],
+            input="Ana Pérez\nEquipo Alpha\n",
+        )
+
+    assert result.exit_code == 0, result.output
+    assert "Informe PDF generado:" in result.output
+    assert anthropic_route.called is False
+    assert len(captured) == 1
+    assert [item.assigned_name for item in captured[0].section3_narratives] == ["Ana Pérez"]
