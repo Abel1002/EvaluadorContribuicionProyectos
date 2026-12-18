@@ -122,7 +122,12 @@ def test_fetch_pull_requests_applies_path_exclusions():
     files = [
         {"filename": "package-lock.json", "status": "modified", "additions": 9, "deletions": 2},
         {"filename": "uv.lock", "status": "modified", "additions": 3, "deletions": 1},
-        {"filename": "frontend/node_modules/x.js", "status": "modified", "additions": 1, "deletions": 1},
+        {
+            "filename": "frontend/node_modules/x.js",
+            "status": "modified",
+            "additions": 1,
+            "deletions": 1,
+        },
         {"filename": ".venv/lib/x.py", "status": "added", "additions": 1, "deletions": 0},
         {"filename": "assets/logo.png", "status": "added", "additions": 0, "deletions": 0},
         {"filename": "src/app.py", "status": "modified", "additions": 5, "deletions": 2},
