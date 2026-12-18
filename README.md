@@ -1,94 +1,106 @@
-# Contribución - repo-contrib-pdf
+# repo-contrib-pdf
 
-CLI para analizar contribuciones de repositorios de GitHub y generar reportes PDF.
+CLI interactiva 100% local (Windows/Linux/macOS) que analiza repositorios de GitHub
+y genera un informe PDF de contribución de trabajo.
 
-## Descripción
+## Qué hace
 
-Herramienta 100% local que:
+1. Clona (o actualiza) cada repositorio en una caché local.
+2. Extrae commits, PRs y eventos push, excluyendo merges, lockfiles, binarios,
+   `node_modules/` y `.venv/`.
+3. Atribuye cada evento a su autor y detecta bots/IA (Claude, Copilot, Dependabot, etc.).
+4. Pide interactivamente el nombre real asignado de cada contribuidor humano y el nombre del grupo.
+5. Calcula de forma determinista los porcentajes (Python puro, nunca el LLM).
+6. Redacta con Ollama local una narrativa por persona usando solo su nombre asignado.
+7. Genera el PDF `analisis_contribucion_<slug_grupo>_YYYYMMDD_HHMMSS.pdf`.
 
-1. Clona uno o varios repositorios de GitHub
-2. Extrae commits y atribuye el trabajo a los autores humanos (excluyendo bots/IA)
-3. Calcula porcentajes deterministas de contribución por autor
-4. Genera reportes PDF con análisis cualitativo usando LLM local (Ollama)
+### Cálculo
 
-## Instalación
-
-```bash
-# Instalar uv si no está disponible (uv no está en PATH)
-python -m pip install uv
-
-# Sincronizar dependencias del proyecto (incluidas las extras de desarrollo)
-python -m uv sync --all-extras
-```
-
-## Uso
-
-```bash
-# Análisis de un repositorio
-python -m uv run --project . contrib analysis \
-    https://github.com/user/repo1.git
-
-# Análisis con modelo personalizado
-python -m uv run --project . contrib analysis \
-    --model qwen3.5:9b \
-    https://github.com/user/repo1.git \
-    https://github.com/user/repo2.git
-```
-
-> El entrypoint `contrib` (`[project.scripts]`) y el módulo `main.py` se
-> implementan en ISSUE-05. Hasta entonces el paquete `src/repo_contrib/` expone
-> los contratos y el cargador de configuración de ISSUE-01.
+- **Sección 1 (global):** 70 % líneas añadidas/eliminadas + 30 % actividad
+  (PRs si existen; si no, commits). Los bots aparecen etiquetados `[IA/Bot]`.
+- **Sección 2 (categorías):** solo humanos, normalizados al 100 % por categoría,
+  sobre las 5 categorías: `frontend`, `backend`, `conexiones_api_servidores`,
+  `limpieza_datos`, `ml_ia_automatizaciones`.
 
 ## Requisitos
 
-- Python 3.12+
-- uv (gestionado con `python -m uv`)
-- Ollama en `http://localhost:11434` con modelo cargado
-- Git instalado en el sistema
+- Windows 10/11, PowerShell.
+- Python 3.12+ (el sistema puede tener 3.11; uv crea el entorno 3.12+ por su cuenta si hace falta).
+- Git instalado y en el PATH.
+- Ollama en ejecución (`ollama serve`) con el modelo descargado (`ollama pull qwen3.5:9b`).
+- (Opcional) `GITHUB_TOKEN` para repos privados o para evitar límites de la API de GitHub.
 
-## Estructura de archivos
+## Instalación (PowerShell)
+
+`uv` no está en el PATH en este entorno; se invoca como módulo de Python:
+
+```powershell
+python -m pip install uv
+python -m uv sync --all-extras
+```
+
+## Uso (PowerShell)
+
+Analizar uno o varios repositorios:
+
+```powershell
+python -m uv run --project . repo-contrib analyze https://github.com/OWNER/REPO.git --model qwen3.5:9b --out .\informes
+```
+
+Varios repositorios en la misma ejecución:
+
+```powershell
+python -m uv run --project . repo-contrib analyze https://github.com/OWNER/REPO1.git https://github.com/OWNER/REPO2.git --out .\informes
+```
+
+Ocultar bots/IA en la Sección 1:
+
+```powershell
+python -m uv run --project . repo-contrib analyze https://github.com/OWNER/REPO.git --out .\informes --hide-bots
+```
+
+Ayuda completa:
+
+```powershell
+python -m uv run --project . repo-contrib analyze --help
+```
+
+### Interacción
+
+- Por cada autor humano detectado, escribe su **nombre real asignado**.
+  Si varios alias son la misma persona, asígnales el mismo nombre (se fusionan).
+- `ignorar`: excluye ese contribuidor de todos los cálculos y del informe.
+- `batch`: asigna varios a la vez con el formato `alias=Nombre; alias2=Nombre2`.
+- El nombre del grupo se pide una sola vez.
+
+## Tests y calidad
+
+```powershell
+python -m uv run --project . pytest
+python -m uv run --project . ruff check .
+```
+
+## Estructura
 
 ```text
 repo-contrib-pdf/
-├── .sdd/                        # Especificaciones y decisiones técnicas
-│   ├── specs/                   # Contratos SDD (ISSUE-01..ISSUE-05)
-│   ├── adr/                     # ADR-001, ADR-002 y ADR-003
-│   └── prd.md                   # Documento de producto
-├── config/
-│   └── categories_and_bots.yaml # Única fuente editable: categorías y bots
-├── src/
-│   └── repo_contrib/
-│       ├── __init__.py          # Metadatos del paquete
-│       ├── models.py            # 9 modelos Pydantic v2
-│       └── config.py            # Cargador YAML validado (CategorySchema, BotConfig, ConfigLoader)
-├── tests/
-│   ├── __init__.py
-│   ├── conftest.py              # Fixtures compartidas
-│   ├── test_models.py           # Tests de contratos Pydantic v2
-│   └── test_config.py           # Tests de carga YAML y detección de bots
-├── pyproject.toml               # Configuración del proyecto
-└── README.md                    # Este archivo
+├── .sdd/                              # PRD, specs y ADR (SDD)
+├── config/categories_and_bots.yaml    # Única fuente editable de categorías y bots
+├── src/repo_contrib/
+│   ├── cli.py                         # Entrypoint repo-contrib (typer + rich)
+│   ├── pdf_generator.py               # Informe PDF UTF-8 con fpdf2
+│   ├── ollama_client.py               # Narrativa local vía Ollama + sanitizador
+│   ├── percentage_engine.py           # Cálculo determinista de Secciones 1 y 2
+│   ├── classifier.py                  # Clasificación en las 5 categorías
+│   ├── identity.py                    # Fusión de alias por nombre asignado
+│   ├── ingest.py / git_local.py       # Ingesta Git local
+│   ├── github_api.py                  # Cliente httpx de GitHub (rate-limit y reintentos)
+│   └── models.py / config.py          # Contratos Pydantic y cargador YAML
+└── tests/                             # pytest + respx (incluye E2E de la CLI)
 ```
 
-## Flujo de trabajo
+## Notas
 
-1. Proporcionar URL(s) de repositorio GitHub
-2. Clonar y analizar commits
-3. Atribuir contribución a autores humanos (excluyendo bots/IA)
-4. Calcular porcentajes deterministas
-5. Pedir nombres reales interactivamente
-6. Generar análisis cualitativo con Ollama
-7. Exportar reportes PDF
-
-## Notas técnicas
-
-- **IA local**: Todos los prompts de IA usan Ollama en `http://localhost:11434`
-- **Cálculos deterministas**: Los porcentajes se calculan 100% en Python, no con LLM
-- **Subprocess seguro**: Git commands siempre con listas de argumentos (nunca shell=True)
-- **PDF UTF-8**: Usando `fpdf2` para soportar caracteres Unicode
-- **TDD estricto**: Tests primero (deben fallar), luego implementación mínima
-- **uv**: Se invoca siempre como `python -m uv` (no está en PATH)
-
-## Licencia
-
-Propietario - Uso interno.
+- Toda la IA es local: solo `http://localhost:11434`. No hay APIs de IA en la nube.
+- Git se invoca con `subprocess` y listas de argumentos (nunca `shell=True`).
+- Si Ollama no responde en 120 s, la narrativa usa un texto de respaldo y el informe se genera igualmente.

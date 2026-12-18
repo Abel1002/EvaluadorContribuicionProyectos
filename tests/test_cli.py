@@ -354,6 +354,62 @@ def test_cli_fuses_aliases_and_ignores_contributor(
     assert "Luis" not in report.subtitle
 
 
+def test_report_contains_no_raw_emails_or_usernames(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    fake_git = FakeGit(
+        records=[
+            _git_record(
+                "sha1",
+                "Ana Dev",
+                "ana@example.com",
+                "2026-01-01T10:00:00+00:00",
+            ),
+        ],
+        name_status={"sha1": "A\tsrc/app.py\n"},
+        numstat={"sha1": "100\t0\tsrc/app.py\n"},
+    )
+    monkeypatch.setattr("subprocess.run", fake_git)
+    captured = _capture_reports(monkeypatch)
+    runner = CliRunner()
+
+    with respx.mock:
+        _mock_github(
+            pulls=[_pr_json(login="ana-dev")],
+            files_by_pr={
+                7: [
+                    {
+                        "filename": "src/ui.tsx",
+                        "status": "added",
+                        "additions": 80,
+                        "deletions": 0,
+                    }
+                ]
+            },
+        )
+        respx.post(OLLAMA_CHAT_URL).mock(side_effect=_ollama_handler)
+        result = runner.invoke(
+            app,
+            [
+                "analyze",
+                REPO_URL,
+                "--out",
+                str(tmp_path / "informes"),
+                "--cache-dir",
+                str(tmp_path / "cache"),
+            ],
+            input="Ana Pérez\nAna Pérez\nEquipo Alpha\n",
+        )
+
+    assert result.exit_code == 0, result.output
+    serialized = captured[0].model_dump_json()
+    assert "@" not in serialized
+    assert "ana@example.com" not in serialized
+    assert "ana-dev" not in serialized
+    assert "luis-dev" not in serialized
+
+
 def test_cli_batch_mode_assigns_all_names_at_once(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
