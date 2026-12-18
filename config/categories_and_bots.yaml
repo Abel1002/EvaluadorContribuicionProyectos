@@ -33,7 +33,11 @@ bots:
     is_bot: true
   - username: snyk-bot
     is_bot: true
-  - username: claude-*
+  - username: claude*
     is_bot: true
-  - username: copilot-*
+  - username: copilot*
+    is_bot: true
+  - username: "*copilot*"
+    is_bot: true
+  - username: "*[bot]*"
     is_bot: true

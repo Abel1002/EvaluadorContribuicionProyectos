@@ -5,6 +5,7 @@ CLI para analizar contribuciones de repositorios de GitHub y generar reportes PD
 ## Descripción
 
 Herramienta 100% local que:
+
 1. Clona uno o varios repositorios de GitHub
 2. Extrae commits y atribuye el trabajo a los autores humanos (excluyendo bots/IA)
 3. Calcula porcentajes deterministas de contribución por autor
@@ -13,11 +14,11 @@ Herramienta 100% local que:
 ## Instalación
 
 ```bash
-# Instalar uv si no está disponible
+# Instalar uv si no está disponible (uv no está en PATH)
 python -m pip install uv
 
-# Sincronizar dependencias del proyecto
-uv sync
+# Sincronizar dependencias del proyecto (incluidas las extras de desarrollo)
+python -m uv sync --all-extras
 ```
 
 ## Uso
@@ -34,6 +35,10 @@ python -m uv run --project . contrib analysis \
     https://github.com/user/repo2.git
 ```
 
+> El entrypoint `contrib` (`[project.scripts]`) y el módulo `main.py` se
+> implementan en ISSUE-05. Hasta entonces el paquete `src/repo_contrib/` expone
+> los contratos y el cargador de configuración de ISSUE-01.
+
 ## Requisitos
 
 - Python 3.12+
@@ -43,27 +48,26 @@ python -m uv run --project . contrib analysis \
 
 ## Estructura de archivos
 
-```
+```text
 repo-contrib-pdf/
-├── .sdd/                    # Especificaciones y decisiones técnicas
-│   ├── specs/               # Contrato SDD aprobado
-│   └── adr/                 # Archivos ADR para decisiones clave
-├── src/contrib/
-│   ├── __init__.py         # Paquete principal
-│   ├── categories.py       # Clasificación de categorías
-│   ├── git_ops.py          # Operaciones Git (clon, commit metadata)
-│   ├── analysis.py         # Lógica de análisis y cálculo de porcentajes
-│   ├── pdf_gen.py          # Generación de PDF con fpdf2
-│   ├── llm_analysis.py     # Análisis cualitativo vía Ollama
-│   └── main.py             # CLI entrypoint con typer
+├── .sdd/                        # Especificaciones y decisiones técnicas
+│   ├── specs/                   # Contratos SDD (ISSUE-01..ISSUE-05)
+│   ├── adr/                     # ADR-001, ADR-002 y ADR-003
+│   └── prd.md                   # Documento de producto
+├── config/
+│   └── categories_and_bots.yaml # Única fuente editable: categorías y bots
+├── src/
+│   └── repo_contrib/
+│       ├── __init__.py          # Metadatos del paquete
+│       ├── models.py            # 9 modelos Pydantic v2
+│       └── config.py            # Cargador YAML validado (CategorySchema, BotConfig, ConfigLoader)
 ├── tests/
-│   ├── test_categories.py  # Tests de clasificación
-│   ├── test_git_ops.py     # Tests de operaciones Git
-│   ├── test_analysis.py    # Tests de análisis (a agregar)
-│   ├── test_pdf.py         # Tests de generación PDF
-│   └── test_main_cli.py    # Tests CLI integration
-├── pyproject.toml          # Configuración del proyecto
-└── README.md               # Este archivo
+│   ├── __init__.py
+│   ├── conftest.py              # Fixtures compartidas
+│   ├── test_models.py           # Tests de contratos Pydantic v2
+│   └── test_config.py           # Tests de carga YAML y detección de bots
+├── pyproject.toml               # Configuración del proyecto
+└── README.md                    # Este archivo
 ```
 
 ## Flujo de trabajo
@@ -83,6 +87,7 @@ repo-contrib-pdf/
 - **Subprocess seguro**: Git commands siempre con listas de argumentos (nunca shell=True)
 - **PDF UTF-8**: Usando `fpdf2` para soportar caracteres Unicode
 - **TDD estricto**: Tests primero (deben fallar), luego implementación mínima
+- **uv**: Se invoca siempre como `python -m uv` (no está en PATH)
 
 ## Licencia
 

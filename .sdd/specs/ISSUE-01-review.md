@@ -1,45 +1,44 @@
-# ISSUE-01 Review: Core, Contratos Pydantic y Reglas YAML — Aprobado
+# ISSUE-01 Review: Core, Contratos Pydantic v2 y Reglas YAML — Aprobado
 
-**Estado:** `Approved`  
-**Fecha de Revisión:** 2026-12-18  
-**Autor del Revisión:** Sistema + Usuario  
+**Estado:** `Approved`
+**Fecha de Revisión:** 2026-12-18
+**Autor de la Revisión:** Sistema + Usuario
 
 ---
 
 ## Resumen Ejecutivo
 
-Este documento consolida el alcance final aprobado para ISSUE-01, estableciendo los fundamentos necesarios para el núcleo de la aplicación: `pyproject.toml`, configuración YAML editable y contratos Pydantic v2 para datos estructurados. 
+Este documento consolida el alcance final aprobado de ISSUE-01: fundamentos del
+núcleo con `pyproject.toml`, configuración YAML editable (única fuente de
+categorías y bots) y 9 contratos Pydantic v2 implementados en
+`src/repo_contrib/`.
 
-**ISSUE-01 EXCLUYE:** CLI, parsing Git, GitHub API, Ollama, PDF generation, cálculos de porcentajes, y cualquier integración externa.
+**ISSUE-01 EXCLUYE:** CLI, parsing Git, GitHub API, Ollama, generación de PDF y
+cálculo de porcentajes. `[project.scripts]` y el entrypoint `main.py` se
+implementan en **ISSUE-05**; el redondeo determinista de porcentajes a 2 decimales
+se implementa en **ISSUE-03**.
 
 ---
 
 ## 1. Objetivo Aprobado
 
-Definir los siguientes artefactos como base reutilizable:
-
-1. `pyproject.toml` en la raíz del proyecto con todas las dependencias requeridas
-2. `config/categories_and_bots.yaml` con el esquema YAML editable para categorías (5 fijas) y bots/IA a excluir
-3. Modelos Pydantic v2 en `src/repo_contrib/models.py`:
-   - `CategoryEnum`: Enum con 5 categorías exactas
-   - `RawContributor`: Autor sin procesar (username, email)
-   - `CommitRecord`: Registro de commit básico
-   - `PullRequestRecord`: Registro de PR básico
-   - `IdentityMapping`: Mapeo para fusionar aliases a nombre real
-   - `GlobalContribution`: Agregación global por autor
-   - `CategoryBreakdown`: Desglose por categoría técnica
-   - `PersonNarrative`: Narrativa cualitativa (generada por Ollama después)
-   - `FinalPdfReport`: Estructura de datos para PDF
-
-4. Validador de configuración con Pydantic v2 que cargue YAML y verifique esquemas
+1. `pyproject.toml` en la raíz con dependencias y paquete `src/repo_contrib/`.
+2. `config/categories_and_bots.yaml` como única fuente editable de las 5
+   categorías fijas y los bots/IA excluidos.
+3. Nueve modelos Pydantic v2 en `src/repo_contrib/models.py`.
+4. Cargador YAML validado en `src/repo_contrib/config.py`.
 
 ---
 
-## 2. Artifacts Aprobados
+## 2. Artefactos Aprobados
 
-### 2.1 pyproject.toml (Raíz del Proyecto)
+### 2.1 `pyproject.toml` (raíz del proyecto)
 
 ```toml
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
 [project]
 name = "repo-contrib-pdf"
 version = "0.1.0"
@@ -56,145 +55,169 @@ dependencies = [
     "ruff",
 ]
 
-[project.scripts]
-contrib = "main:app"
-
-[build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
+[tool.hatch.build.targets.wheel]
+packages = ["src/repo_contrib"]
 ```
 
-**Ubicación:** `./pyproject.toml` (Nunca dentro de `src/repo_contrib/`)
+`[project.scripts]` no se declara en ISSUE-01; queda para ISSUE-05 junto con el
+entrypoint CLI.
 
-### 2.2 config/categories_and_bots.yaml
+### 2.2 `config/categories_and_bots.yaml`
 
-Categorías técnicas (5 fijas):
+5 categorías técnicas fijas (`frontend`, `backend`,
+`conexiones_api_servidores`, `limpieza_datos`, `ml_ia_automatizaciones`) con
+`description` y `weight_multiplier: 1.0`.
 
-- `frontend`: UI, CSS, HTML
-- `backend`: API, database, server
-- `conexiones_api_servidores`: API integrations, webhooks
-- `limpieza_datos`: Data-cleaning, bugfixes
-- `ml_ia_automatizaciones`: Automation, scripts
+Bots/IA excluidos:
 
-Autores bots/IA excluidos (lista literal):
+- `dependabot[bot]`, `renovate[bot]`, `github-actions[bot]`,
+  `pre-commit-ci[bot]`, `semantic-releaser[bot]`, `fossa-bot`, `snyk-bot`.
+- Patrones con comodín: `claude*`, `copilot*`, `*copilot*`, `*[bot]*`.
 
-- `dependabot[bot]`
-- `renovate[bot]`
-- `github-actions[bot]`
-- `pre-commit-ci[bot]`
-- `semantic-releaser[bot]`
-- `fossa-bot`
-- `snyk-bot`
-- `claude-*` (todo autor con "claude")
-- `copilot-*` (todo autor con "copilot")
+`BotConfig.matches()` admite `*` (case-insensitive) y cualquier username con
+`[bot]` se considera bot. Se verifican sin falsos negativos: `claude`,
+`claude-*`, `claudedev[bot]`, `copilot`, `copilot-*`, `github copilot`,
+`dependabot[bot]`, `renovate[bot]`, `github-actions[bot]` y cualquier `*[bot]*`.
+Un humano normal (`ana-dev`) devuelve `False`.
 
-### 2.3 Modelos Pydantic v2
+### 2.3 Nueve modelos Pydantic v2 (`src/repo_contrib/models.py`)
 
-Nueve modelos definidos en `.sdd/specs/ISSUE-01-plan.md`, aprobados:
+Todos con `ConfigDict(extra="forbid")`:
 
-| Modelo | Propósito | Tipo de dato |
-|--------|-----------|--------------|
-| `CategoryEnum` | Enum con 5 categorías exactas | Literal/String |
-| `RawContributor` | Autor sin procesar (username, email) | Dict/BaseModel |
-| `CommitRecord` | Registro de commit básico (SHA, autor, fecha) | BaseModel |
-| `PullRequestRecord` | Registro de PR básico (number, title, state) | BaseModel |
-| `IdentityMapping` | Mapeo para fusionar aliases a nombre real | Dict/BaseModel |
-| `GlobalContribution` | Agregación global por autor humano | BaseModel |
-| `CategoryBreakdown` | Desglose por categoría técnica | BaseModel |
-| `PersonNarrative` | Narrativa cualitativa (LLM después) | String/BaseModel |
-| `FinalPdfReport` | Estructura de datos para PDF | Dict/BaseModel |
+| Modelo | Propósito | Tipo / campos |
+|--------|-----------|---------------|
+| `CategoryEnum` | Enum de 5 categorías exactas | `str, Enum` |
+| `RawContributor` | Autor crudo (`username`, `email`, `events_count`) | BaseModel |
+| `CommitRecord` | Commit básico (`sha`, `timestamp`, `changed_files`) | BaseModel |
+| `PullRequestRecord` | PR básico (`sha`, `title`, `merged_at`, `changed_files`) | BaseModel |
+| `IdentityMapping` | Alias → nombre asignado (`username`, `assigned_name`, `email`; `is_normalized`) | BaseModel |
+| `GlobalContribution` | Porcentajes por humano (`humans`, `grand_total`; `to_json()`) | BaseModel |
+| `CategoryBreakdown` | Desglose por categoría con bots aparte (`from_counts()`, `to_dict()`) | BaseModel |
+| `PersonNarrative` | Narrativa por persona solo con nombre asignado (`from_contributor()`) | BaseModel |
+| `FinalPdfReport` | Contenido PDF (`title`, `subtitle`, `author_data`; `to_dict()`) | BaseModel |
 
-### 2.4 Reglas Deterministas (ADR Aprobados)
+`PersonNarrative.from_contributor(author: IdentityMapping, total_contribution:
+int)` genera `assigned_name` + `"{assigned_name}: {total_contribution} cambios"`,
+sin exponer `username` ni `email` crudos.
 
-- **ADR 001:** Redondeo a 2 decimales con `round()` para porcentajes deterministas
-- **ADR 002:** Esquema YAML flexible con validación Pydantic v2
+### 2.4 Cargador validado (`src/repo_contrib/config.py`)
+
+- `CategorySchema`: `name: CategoryEnum`, `description: str = ""`,
+  `weight_multiplier: float = 1.0` (ge 0).
+- `BotConfig`: `username: str` (min_length 1), `is_bot: bool = True`,
+  `matches()` con comodín `*` y regla `[bot]`.
+- `ConfigLoader`: `categories`, `bots`; rechaza duplicados; `load_from_yaml()`
+  acepta `Path | str`; `is_bot()` aplica bots activos.
+
+### 2.5 Reglas deterministas (ADRs existentes)
+
+- `.sdd/adr/ADR-001.md`: contratos Pydantic v2, detección determinista de bots,
+  nombres asignados en narrativas y redondeo a 2 decimales con `round(value, 2)`
+  (implementación en ISSUE-03; el LLM nunca calcula porcentajes).
+- `.sdd/adr/ADR-002.md`: `subprocess` con lista de argumentos, nunca `shell=True`.
+- `.sdd/adr/ADR-003.md`: `httpx` con timeouts, reintentos y rate-limit para GitHub
+  API y Ollama local.
 
 ---
 
 ## 3. Flujo TDD Aprobado
 
-Para cada archivo implementado en ISSUE-01:
+1. Escribir tests failing primero en `tests/test_models.py` y
+   `tests/test_config.py` (fixtures en `tests/conftest.py`).
+2. Implementar la mínima lógica que los haga pasar.
+3. Verificar `python -m uv sync`,
+   `python -m uv run --project . ruff check .` y
+   `python -m uv run --project . pytest`.
+4. Mantener ≤4–5 archivos de código por issue.
 
-1. Escribir tests failing primero en `tests/test_models.py` y `tests/test_config.py`
-2. Implementar mínima lógica que haga pasar los tests
-3. Correr `python -m uv sync`, `ruff check .`, `pytest`
-4. Asegurar ≤4–5 archivos fuente por issue
+### Tests reales de `tests/test_models.py`
 
-### Tests Failing Iniciales (ISSUE-01)
+- `test_category_enum_has_exactly_five_values`
+- `test_raw_contributor_defaults`
+- `test_commit_record_contract`
+- `test_pull_request_record_contract`
+- `test_identity_mapping_normalization`
+- `test_global_contribution_serialization`
+- `test_category_breakdown_excludes_bots_strictly`
+- `test_person_narrative_uses_only_assigned_name`
+- `test_final_pdf_report_contract`
 
-- `test_models.py`:
-  - Test para cada uno de los 9 modelos Pydantic v2
-  - Test para validación de bot patterns en `GitHubAuthor`
-  - Test para carga y validación de YAML config
-- `test_config.py`:
-  - Test para `categories_and_bots.yaml` con categorías por defecto
-  - Test para exclusión automática de bots/IA conocidos
+### Tests reales de `tests/test_config.py`
 
-### Código Fuente (≤5 Archivos)
+- `test_load_from_yaml_accepts_path`
+- `test_load_from_yaml_accepts_string_path`
+- `test_load_from_yaml_applies_defaults`
+- `test_load_from_yaml_rejects_unknown_category`
+- `test_load_from_yaml_rejects_unknown_keys`
+- `test_load_from_yaml_rejects_duplicate_categories`
+- `test_category_schema_rejects_unknown_name`
+- `test_bot_config_defaults_and_matching`
+- `test_bot_matching_detects_known_bots_without_false_negatives`
 
-```
+### Código fuente (≤5 archivos)
+
+```text
 src/repo_contrib/
-├── __init__.py          # Package metadata, exports
-└── models.py            # Los 9 Pydantic v2 models
-
+├── __init__.py       # Metadatos del paquete
+├── models.py         # 9 modelos Pydantic v2
+└── config.py         # Cargador YAML validado
 config/
-└── categories_and_bots.yaml  # Esquema YAML editable
-
+└── categories_and_bots.yaml
 tests/
-├── test_models.py       # Tests para modelos Pydantic v2
-└── test_config.py       # Tests para configuración YAML
-
-pyproject.toml           # En raíz del proyecto
+├── conftest.py
+├── test_models.py
+└── test_config.py
+pyproject.toml
 ```
 
 ---
 
 ## 4. Exclusiones Claras (ISSUE-01 Only)
 
-**NO implementa en ISSUE-01:**
+**No implementa en ISSUE-01:**
 
-- CLI con `typer`
-- Parsing Git local (`git log`, `git diff`)
-- Llamadas a GitHub API (`httpx` calls)
-- Inferencia Ollama (`qwen3.5:9b`)
-- Generación de PDF (`fpdf2`)
-- Cálculo de porcentajes (solo modelos + validación)
-- Integración con flujos de trabajo
-
-Estas funcionalidades quedan para ISSUES posteriores.
+- CLI con `typer`/entrypoint `main.py` (`[project.scripts]` en ISSUE-05).
+- Parsing Git local (`git log`, `git diff`) — ISSUE-02.
+- Llamadas a GitHub API con `httpx` — ISSUE-02.
+- Inferencia Ollama — ISSUE-05.
+- Generación de PDF con `fpdf2` — ISSUE-05.
+- Cálculo y redondeo de porcentajes — ISSUE-03.
+- Prompt interactivo y fusión de alias — ISSUE-04.
 
 ---
 
 ## 5. Checklist de Revisión (Aprobado)
 
-- [x] `pyproject.toml` ubicado en raíz del proyecto (`./pyproject.toml`)
-- [x] 9 modelos Pydantic v2 definidos y aprobados
-- [x] Esquema YAML con categorías (5 fijas) + bots/IA excluidos
-- [x] Reglas deterministas documentadas en ADRs
-- [x] Tests failing antes de implementación
-- [x] ≤5 archivos fuente para ISSUE-01
-- [x] EXCLUDE: CLI, Git parsing, GitHub API, Ollama, PDF, porcentajes
+- [x] `pyproject.toml` en raíz con paquete `src/repo_contrib/`.
+- [x] 9 modelos Pydantic v2 implementados y testeados.
+- [x] `config/categories_and_bots.yaml` como única fuente de categorías/bots.
+- [x] Detección de bots sin falsos negativos (`claude`, `claudedev[bot]`,
+      `copilot`, `copilot-swe-agent[bot]`, `github copilot`, `*[bot]*`).
+- [x] Reglas deterministas documentadas en ADR-001/ADR-002/ADR-003.
+- [x] Tests failing antes de la implementación y pasando después.
+- [x] ≤5 archivos de código para ISSUE-01.
+- [x] Sin referencias a ADRs inexistentes.
 
 ---
 
 ## 6. Próximos Pasos Tras Aprobación
 
-1. Crear `config/` con `categories_and_bots.yaml` en la raíz (o relativo a src)
-2. Implementar `pyproject.toml` en proyecto root
-3. Implementar `src/repo_contrib/__init__.py` + `models.py` con 9 modelos Pydantic v2
-4. Escribir tests failing en `tests/test_models.py` y `tests/test_config.py`
-5. Correr `python -m uv sync`, `ruff check .`, `pytest`
-6. Delegar agente de desarrollo para implementación del código
+1. ISSUE-02: ingesta Git/GitHub y detector de bots aplicado a eventos.
+2. ISSUE-03: clasificador de categorías y motor de porcentajes con redondeo a 2
+   decimales.
+3. ISSUE-04: normalización de nombres y prompt interactivo.
+4. ISSUE-05: narrativa Ollama, PDF `fpdf2` y entrypoint `contrib`.
 
 ---
 
 ## 7. Referencias
 
-- `.sdd/specs/ISSUE-01.md`: Especificación core aprobada
-- `.sdd/specs/ISSUE-01-plan.md`: Plan detallado (incluye tests y cronograma)
-- `.sdd/prd.md`: Documento de producto maestro
-- `.sdd/adr/001-determinism-rules.md`: Reglas de determinismo numérico
-- `.sdd/adr/002-config-schema.md`: Esquema YAML flexible con validación Pydantic
+- `.sdd/specs/ISSUE-01.md`: especificación core aprobada
+- `.sdd/specs/ISSUE-01-plan.md`: plan detallado alineado con la implementación
+- `.sdd/prd.md`: documento de producto maestro
+- `.sdd/adr/ADR-001.md`: contratos Pydantic v2 y reglas deterministas
+- `.sdd/adr/ADR-002.md`: `subprocess` con lista de argumentos
+- `.sdd/adr/ADR-003.md`: `httpx` con manejo de errores y reintentos
 
 ---
 

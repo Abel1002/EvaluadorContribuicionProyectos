@@ -22,20 +22,11 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=8.0", "respx", "ruff"]
 
-[project.scripts]
-contrib = "main:app"
-
-[tool.hatchling.build.targets.wheel]
+[tool.hatch.build.targets.wheel]
 packages = ["src/repo_contrib"]
-only-include = ["src/repo_contrib", "config"]
-dir-name = "repo_contrib"
 
-[tool.hatchling.build.targets.sdist]
-packages = ["src/repo_contrib"]
-dir-name = "repo_contrib"
-
-[tool.pydantic]
-use_enum_values = true
+[tool.hatch.build.targets.sdist]
+include = ["src/repo_contrib", "config", "tests", "pyproject.toml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -44,12 +35,6 @@ addopts = "-q"
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-select = ["E", "F", "I", "N"]
-extend = [
-    { tool = "ruff", rule = "I", force-exclude = ["tests/**"] },
-]
 
 [tool.ruff.lint]
-extend = [
-    { rule = "I", force-exclude = ["tests/**"] },
-]
+select = ["E", "F", "I", "N"]

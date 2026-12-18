@@ -1,224 +1,182 @@
 """Contratos Pydantic v2 del núcleo de análisis de contribución.
 
-Los modelos describen: las 5 categorías técnicas, los bots excluidos,
-los registros de commit/PR, el mapeo de identidades asignadas, la
-contribución global por persona y el desglose por categoría.
+Los modelos describen las cinco categorías técnicas, los contribuyentes
+crudos, los registros de commit/PR, el mapeo de identidades asignadas, la
+contribución global, el desglose por categoría, la narrativa por persona y
+el informe final en PDF.
 """
 
+from __future__ import annotations
+
 from enum import Enum
-from typing import Annotated, Literal
+from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
-
-# ---------------------------------------------------------------------------
-# Categoría técnica
-# ---------------------------------------------------------------------------
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class CategoryEnum(str, Enum):
     """Las cinco categorías técnicas del análisis."""
 
-    frontend = "frontend"
-    backend = "backend"
-    conexiones_api_servidores = "conexiones_api_servidores"
-    limpieza_datos = "limpieza_datos"
-    ml_ia_automatizaciones = "ml_ia_automatizaciones"
-
-
-class CategorySchema(BaseModel):
-    """Descripción de una categoría dentro de la configuración YAML."""
-
-    name: str
-    description: str
-    weight_multiplier: float = Field(default=1.0)
-
-
-# ---------------------------------------------------------------------------
-# Contribuyentes (datos crudos antes de asignar nombres)
-# ---------------------------------------------------------------------------
+    FRONTEND = "frontend"
+    BACKEND = "backend"
+    CONNECTIONS_API_SERVERS = "conexiones_api_servidores"
+    DATA_CLEANUP = "limpieza_datos"
+    ML_IA_AUTOMATIZACIONES = "ml_ia_automatizaciones"
 
 
 class RawContributor(BaseModel):
-    """Contribuyente humano identificado por username y email."""
+    """Contribuyente humano tal y como lo entrega Git, sin normalizar."""
 
     model_config = ConfigDict(extra="forbid")
 
-    username: str = Field(default="")
-    email: str = Field(default="")
-    total_contribution: int = Field(default=0, ge=0)
-
-    @property
-    def is_human(self) -> bool:
-        """Un contribuyente es humano cuando tiene username y email."""
-        return bool(self.username) and bool(self.email)
+    username: str = Field(min_length=1)
+    email: str | None = None
+    events_count: int = Field(default=0, ge=0)
 
 
 class CommitRecord(BaseModel):
-    """Un commit atribuido a un autor humano."""
+    """Registro básico de un commit atribuido a un autor humano."""
 
     model_config = ConfigDict(extra="forbid")
 
-    sha: str
-    author_username: str
-    author_email: str
-    message: str
-    files_changed: int = Field(default=0, ge=0)
-    change_type: Annotated[Literal["add", "modify", "delete"], Field(description="Tipo de cambio")]
-    commit_date: str
+    sha: str = Field(min_length=1)
+    timestamp: str = Field(min_length=1)
+    changed_files: list[str]
 
 
 class PullRequestRecord(BaseModel):
-    """Un pull request atribuido a un autor humano."""
+    """Registro básico de un pull request atribuido a un autor humano."""
 
     model_config = ConfigDict(extra="forbid")
 
-    number: int
-    author_username: str
-    author_email: str
-    title: str
-    files_changed: int = Field(default=0, ge=0)
-    change_type: Annotated[Literal["add", "modify", "delete"], Field(description="Tipo de cambio")]
-    pull_request_date: str
-
-
-# ---------------------------------------------------------------------------
-# Mapeo de identidades y agregados
-# ---------------------------------------------------------------------------
+    sha: str = Field(min_length=1)
+    title: str = Field(min_length=1)
+    merged_at: str | None
+    changed_files: list[str]
 
 
 class IdentityMapping(BaseModel):
-    """Nombre asignado + aliases (usernames/emails) fusionados."""
+    """Mapeo de un alias crudo de Git/GitHub a un nombre real asignado."""
 
     model_config = ConfigDict(extra="forbid")
 
-    assigned_name: str
-    usernames: list[str] = Field(default_factory=list)
-    emails: list[str] = Field(default_factory=list)
+    username: str = Field(min_length=1)
+    assigned_name: str = Field(min_length=1)
+    email: str | None = None
 
+    @property
     def is_normalized(self) -> bool:
         """El nombre está normalizado cuando no es el placeholder 'anonymous'."""
         return self.assigned_name != "anonymous"
 
 
 class GlobalContribution(BaseModel):
-    """Contribución global de un autor humano: commits, PRs y desglose."""
+    """Porcentaje global del proyecto por cada contribuyente humano."""
 
     model_config = ConfigDict(extra="forbid")
 
-    username: str
-    email: str
-    commits: list[CommitRecord] = Field(default_factory=list)
-    pull_requests: list[PullRequestRecord] = Field(default_factory=list)
+    humans: dict[str, float] = Field(default_factory=dict)
+    grand_total: int = Field(default=0, ge=0)
 
-    def total_contribution(self) -> int:
-        """Suma de archivos tocados entre commits y pull requests."""
-        return sum(item.files_changed for item in self.commits) + sum(
-            item.files_changed for item in self.pull_requests
-        )
+    @field_validator("humans")
+    @classmethod
+    def _validate_percentages(cls, humans: dict[str, float]) -> dict[str, float]:
+        """Cada porcentaje debe estar en el rango cerrado [0, 100]."""
+        if any(value < 0 or value > 100 for value in humans.values()):
+            raise ValueError("Los porcentajes deben estar entre 0 y 100.")
+        return humans
+
+    def to_json(self) -> str:
+        """Serializa la contribución global a JSON."""
+        return self.model_dump_json()
 
 
 class CategoryBreakdown(BaseModel):
-    """Desglose por categoría de los cambios de un contribuyente humano."""
+    """Desglose por categoría de los cambios humanos, con los bots aparte."""
 
     model_config = ConfigDict(extra="forbid")
 
-    # Per-username per-category counts.
-    _counts: dict[str, dict[str, int]] = Field(default_factory=dict)
+    humans: dict[str, dict[CategoryEnum, int]] = Field(default_factory=dict)
+    bots: dict[str, int] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _reject_bot_overlap(self) -> "CategoryBreakdown":
+        """Un bot nunca puede figurar simultáneamente como humano."""
+        overlap = set(self.humans) & set(self.bots)
+        if overlap:
+            raise ValueError(
+                "Los bots no pueden aparecer en el desglose humano: "
+                f"{', '.join(sorted(overlap))}"
+            )
+        return self
 
     @classmethod
-    def from_dicts(cls, breakdowns: list[dict[str, int]], bot_usernames: set[str] | None = None) -> "CategoryBreakdown":
-        """Construye desde dicts {username: {category: count}}."""
-        per_user: dict[str, dict[str, int]] = {}
-        for user_data in breakdowns:
-            for username, cats in user_data.items():
-                per_user.setdefault(username, {}).update(cats)
-        return cls(_counts=per_user, bot_usernames=bot_usernames or set())
+    def from_counts(
+        cls,
+        counts: dict[str, dict[CategoryEnum, int]],
+        bot_usernames: set[str] | None = None,
+    ) -> "CategoryBreakdown":
+        """Separa estrictamente los bots de los contribuyentes humanos."""
+        excluded = bot_usernames or set()
+        humans: dict[str, dict[CategoryEnum, int]] = {}
+        bots: dict[str, int] = {}
 
-    def add(self, username: str, category: str, count: int) -> None:
-        """Agrega `count` archivos a la categoría de `username`."""
-        self._counts.setdefault(username, {})[category] = (
-            self._counts[username].get(category, 0) + count
-        )
+        for username, categories in counts.items():
+            if username in excluded:
+                bots[username] = sum(categories.values())
+            else:
+                humans[username] = dict(categories)
 
-    @property
-    def humans(self) -> dict[str, int]:
-        """Cambios por contribuyente humano, agrupados por username."""
+        return cls(humans=humans, bots=bots)
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serializa el desglose con los nombres de categoría en texto."""
         return {
-            username: sum(cats.values())
-            for username, cats in self._counts.items()
+            "humans": {
+                username: {
+                    category.value: count
+                    for category, count in categories.items()
+                }
+                for username, categories in self.humans.items()
+            },
+            "bots": dict(self.bots),
         }
-
-    @property
-    def bots(self) -> dict[str, int]:
-        """Cambios de bots/IA por username (excluidos del análisis humano)."""
-        return {
-            username: sum(cats.values())
-            for username, cats in self._counts.items()
-            if username in self.bot_usernames
-        }
-
-    @property
-    def total(self) -> int:
-        """Total de cambios humanos y bots."""
-        return sum(sum(cats.values()) for cats in self._counts.values())
-
-    def to_dict(self) -> dict[str, int]:
-        """Serialización compacta: {'humans': {...}, 'bots': {...}}."""
-        return {"humans": self.humans, "bots": self.bots}
-
-    def __init__(
-        self,
-        _counts: dict[str, dict[str, int]] = None,
-        bot_usernames: set[str] = None,
-        **kwargs,
-    ):
-        if _counts is None:
-            _counts = {}
-        if bot_usernames is None:
-            bot_usernames = set()
-        super().__init__(_counts=_counts, bot_usernames=bot_usernames, **kwargs)
 
 
 class PersonNarrative(BaseModel):
-    """Texto narrativo de lo que hizo cada persona, con nombres asignados."""
+    """Narrativa cualitativa de una persona, usando solo su nombre asignado."""
 
     model_config = ConfigDict(extra="forbid")
 
-    assigned_name: str
-    contributions_summary: str
+    assigned_name: str = Field(min_length=1)
+    contributions_summary: str = Field(min_length=1)
 
     @classmethod
     def from_contributor(
         cls,
-        author: RawContributor,
-        raw_data: GlobalContribution,
-        categories: CategoryBreakdown,
+        author: IdentityMapping,
+        total_contribution: int,
     ) -> "PersonNarrative":
-        """Construye el resumen narrativo a partir del autor y sus datos."""
+        """Construye el resumen sin exponer username ni email crudos."""
         return cls(
-            assigned_name=author.username,
-            contributions_summary=(
-                f"{author.username} ({author.email}): "
-                f"{raw_data.total_contribution} cambios"
-            ),
+            assigned_name=author.assigned_name,
+            contributions_summary=f"{author.assigned_name}: {total_contribution} cambios",
         )
 
 
 class FinalPdfReport(BaseModel):
-    """Informe final listo para PDF (contenido generado antes de renderizar)."""
+    """Contenido del informe PDF final, listo para fpdf2."""
 
     model_config = ConfigDict(extra="forbid")
 
-    title: str
-    contributors: list[IdentityMapping] = Field(default_factory=list)
-    narratives: list[PersonNarrative] = Field(default_factory=list)
-    category_breakdown: CategoryBreakdown
+    title: str = Field(min_length=1)
+    subtitle: str = Field(min_length=1)
+    author_data: list[PersonNarrative] = Field(default_factory=list)
 
-    def to_dict(self) -> dict:
-        """Serialización del informe para la generación del PDF."""
+    def to_dict(self) -> dict[str, Any]:
+        """Serializa el informe a un diccionario listo para fpdf2."""
         return {
             "title": self.title,
-            "contributors": [item.model_dump() for item in self.contributors],
-            "narratives": [item.contributions_summary for item in self.narratives],
-            "category_breakdown": self.category_breakdown.to_dict(),
+            "subtitle": self.subtitle,
+            "author_data": [narrative.model_dump() for narrative in self.author_data],
         }

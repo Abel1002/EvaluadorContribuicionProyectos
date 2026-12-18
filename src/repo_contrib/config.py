@@ -1,58 +1,70 @@
-"""Cargador de configuración YAML validado con Pydantic."""
+"""Cargador de configuración YAML validado con Pydantic v2."""
 
+from __future__ import annotations
+
+import re
 from pathlib import Path
-from typing import Annotated
 
 import yaml
-
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from repo_contrib.models import CategoryEnum
-
-# ---------------------------------------------------------------------------
-# Esquemas de configuración
-# ---------------------------------------------------------------------------
-
-_ConfigCategories = Annotated[
-    list[CategorySchema], Field(description="Categorías técnicas del análisis")
-]
-
-_ConfigBots = Annotated[
-    list[BotConfig], Field(description="Patrones de exclusión de bots/IA")
-]
 
 
 class CategorySchema(BaseModel):
     """Descripción de una categoría dentro de la configuración YAML."""
 
-    name: str
-    description: str
-    weight_multiplier: float = Field(default=1.0)
+    model_config = ConfigDict(extra="forbid")
+
+    name: CategoryEnum
+    description: str = ""
+    weight_multiplier: float = Field(default=1.0, ge=0.0)
 
 
 class BotConfig(BaseModel):
-    """Un patrón de usuario que debe excluirse del análisis."""
-
-    username: str
-    is_bot: bool = Field(default=True)
-
-
-class ConfigLoader(BaseModel):
-    """Configuración completa: categorías + bots de exclusión."""
+    """Patrón de usuario que debe excluirse del análisis humano."""
 
     model_config = ConfigDict(extra="forbid")
 
-    categories: _ConfigCategories = Field(default_factory=list)
-    bots: _ConfigBots = Field(default_factory=list)
+    username: str = Field(min_length=1)
+    is_bot: bool = True
+
+    def matches(self, username: str) -> bool:
+        """Compara un username con el patrón, admitiendo '*' como comodín.
+
+        Además, cualquier cuenta con sufijo ``[bot]`` se considera bot para no
+        producir falsos negativos ante patrones demasiado estrechos.
+        """
+        candidate = username.strip()
+        pattern = re.escape(self.username.strip()).replace(r"\*", ".*")
+        if re.fullmatch(pattern, candidate, flags=re.IGNORECASE) is not None:
+            return True
+        return "[bot]" in candidate.lower()
+
+
+class ConfigLoader(BaseModel):
+    """Configuración completa: categorías técnicas y bots excluidos."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    categories: list[CategorySchema] = Field(default_factory=list)
+    bots: list[BotConfig] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _reject_duplicate_categories(self) -> "ConfigLoader":
+        """Las categorías deben ser únicas dentro del mismo archivo."""
+        names = [category.name for category in self.categories]
+        if len(names) != len(set(names)):
+            raise ValueError("Las categorías no pueden repetirse.")
+        return self
 
     @classmethod
-    def load_from_yaml(cls, content: str) -> "ConfigLoader":
-        """Carga y valida un bloque YAML completo."""
-        return cls.model_validate(yaml.safe_load(content))
+    def load_from_yaml(cls, path: Path | str) -> "ConfigLoader":
+        """Carga y valida un archivo YAML desde una ruta Path o str."""
+        config_path = Path(path)
+        raw = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
+        return cls.model_validate(raw)
 
-
-def load_config(path: Path | str) -> "ConfigLoader":
-    """Carga un archivo YAML completo y lo valida con Pydantic."""
-    if isinstance(path, str):
-        path = Path(path)
-    return ConfigLoader.load_from_yaml(path.read_text(encoding="utf-8"))
+    def is_bot(self, username: str) -> bool:
+        """Indica si el username coincide con algún patrón de bot activo."""
+        return any(bot.is_bot and bot.matches(username) for bot in self.bots)

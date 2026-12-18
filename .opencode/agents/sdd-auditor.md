@@ -4,8 +4,8 @@ description: Audit spec, ADRs, implementation and PDF for conformance with the p
 model: ollama/qwen3.5:9b
 temperature: 0.0
 tools:
-  write: true
-  edit: true
+  write: false
+  edit: false
   bash: true
 ---
 You are the SDD auditor. You audit the approved spec, the ADRs, the implementation

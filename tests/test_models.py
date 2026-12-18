@@ -1,6 +1,9 @@
-"""Contratos de los modelos Pydantic v2 del núcleo de análisis de contribución."""
+"""Contratos Pydantic v2 del núcleo de análisis de contribución."""
 
-import yaml
+import json
+
+import pytest
+from pydantic import ValidationError
 
 from repo_contrib.models import (
     CategoryBreakdown,
@@ -15,121 +18,171 @@ from repo_contrib.models import (
 )
 
 
-def test_category_enum_values():
-    """Los valores del enum de categorías son exactamente las 5 técnicas."""
-    assert CategoryEnum.__members__.values() == (
+def test_category_enum_has_exactly_five_values():
+    """CategoryEnum contiene las 5 categorías técnicas exactas."""
+    assert [category.value for category in CategoryEnum] == [
         "frontend",
         "backend",
         "conexiones_api_servidores",
         "limpieza_datos",
         "ml_ia_automatizaciones",
-    )
-    assert CategoryEnum.frontend.value == "frontend"
+    ]
+    assert len(list(CategoryEnum)) == 5
 
 
-def test_load_categories_from_yaml(tmp_path):
-    """El cargador Pydantic valida el YAML y conserva los multiplicadores."""
-    path = tmp_path / "config.yaml"
-    path.write_text(
-        """
-categories:
-  - name: frontend
-    description: Interfaz de usuario.
-    weight_multiplier: 2.0
-  - name: backend
-    description: Servicios y APIs.
-    weight_multiplier: 1.0
-bots:
-  - username: dependabot[bot]
-    is_bot: true
-  - username: claude-*
-    is_bot: true
-"""
-    )
+def test_raw_contributor_defaults():
+    """RawContributor deja email y contador de eventos con defaults seguros."""
+    contributor = RawContributor(username="octocat")
 
-    from repo_contrib.config import ConfigLoader
+    assert contributor.username == "octocat"
+    assert contributor.email is None
+    assert contributor.events_count == 0
 
-    config = ConfigLoader.load_from_yaml(path.read_text())
-    assert len(config.categories) == 2
-    assert config.categories[0].name == "frontend"
-    assert config.categories[0].description == "Interfaz de usuario."
-    assert config.categories[0].weight_multiplier == 2.0
-    assert config.categories[1].name == "backend"
-    assert config.categories[1].weight_multiplier == 1.0
-    assert len(config.bots) == 2
-    assert config.bots[0].username == "dependabot[bot]"
-    assert config.bots[0].is_bot is True
-    assert config.bots[1].username == "claude-*"
-    assert config.bots[1].is_bot is True
+    with pytest.raises(ValidationError):
+        RawContributor(username="")
 
 
-def test_raw_contributor_default_values():
-    """RawContributor tiene username/email por defecto y total en líneas."""
-    raw = RawContributor(username="ana-dev")
-    assert raw.username == "ana-dev"
-    assert raw.email == "ana.dev@example.com"
-    assert raw.total_contribution == 0
-
-
-def test_contribution_data_serialization():
-    """Cadena completa: datos -> persona -> informe final serializable."""
-    raw = RawContributor(username="ana-dev", email="ana.dev@example.com")
-    raw.total_contribution = 1234
-
-    commit = CommitRecord(
-        sha="a1b2c3d4",
-        author_username="ana-dev",
-        author_email="ana.dev@example.com",
-        message="Añadir vista",
-        files_changed=3,
-        change_type="add",
-        commit_date="2026-01-01",
-    )
-    pr = PullRequestRecord(
-        number=7,
-        author_username="ana-dev",
-        author_email="ana.dev@example.com",
-        title="Refactor del módulo de datos",
-        files_changed=5,
-        change_type="modify",
-        pull_request_date="2026-01-02",
+def test_commit_record_contract():
+    """CommitRecord conserva SHA, fecha y archivos tocados."""
+    record = CommitRecord(
+        sha="a1b2c3d",
+        timestamp="2026-12-18T10:00:00+00:00",
+        changed_files=["src/app.py", "README.md"],
     )
 
+    assert record.sha == "a1b2c3d"
+    assert record.timestamp == "2026-12-18T10:00:00+00:00"
+    assert record.changed_files == ["src/app.py", "README.md"]
+
+    with pytest.raises(ValidationError):
+        CommitRecord(
+            sha="a1b2c3d",
+            timestamp="2026-12-18T10:00:00+00:00",
+            changed_files=[],
+            raw_author="octocat",
+        )
+
+
+def test_pull_request_record_contract():
+    """PullRequestRecord acepta un PR todavía no fusionado."""
+    record = PullRequestRecord(
+        sha="d4e5f6a",
+        title="Añadir configuración",
+        merged_at=None,
+        changed_files=["config/categories_and_bots.yaml"],
+    )
+
+    assert record.sha == "d4e5f6a"
+    assert record.title == "Añadir configuración"
+    assert record.merged_at is None
+    assert record.changed_files == ["config/categories_and_bots.yaml"]
+
+
+def test_identity_mapping_normalization():
+    """IdentityMapping expone is_normalized como propiedad booleana."""
     mapping = IdentityMapping(
+        username="octocat",
         assigned_name="Ana Pérez",
-        usernames=["ana-dev"],
-        emails=["ana.dev@example.com"],
+        email="octocat@github.com",
     )
 
-    global_contrib = GlobalContribution(
-        username="ana-dev",
-        email="ana.dev@example.com",
-        commits=[commit],
-        pull_requests=[pr],
-    )
-    breakdown = CategoryBreakdown(
-        frontend=200,
-        backend=300,
-        conexiones_api_servidores=100,
-        limpieza_datos=250,
-        ml_ia_automatizaciones=184,
-    )
-    assert breakdown.humans["ana-dev"] == 934
+    assert mapping.is_normalized is True
+    assert mapping.email == "octocat@github.com"
 
-    narrative = PersonNarrative.from_contributor(
-        author=raw, raw_data=global_contrib, categories=breakdown
-    )
-    assert narrative.contributions_summary == (
-        "ana-dev (ana.dev@example.com): 1234 cambios"
+    anonymous = IdentityMapping(username="ghost", assigned_name="anonymous")
+
+    assert anonymous.is_normalized is False
+    assert anonymous.email is None
+
+
+def test_global_contribution_serialization():
+    """GlobalContribution serializa porcentajes humanos ya calculados."""
+    contribution = GlobalContribution(
+        humans={"octocat": 75.0, "johndoe": 25.0},
+        grand_total=100,
     )
 
-    pdf = FinalPdfReport(
-        title="Análisis contribución trabajo (Grupo)",
-        contributors=[mapping],
-        narratives=[narrative],
-        category_breakdown=breakdown,
+    assert json.loads(contribution.to_json()) == {
+        "humans": {"octocat": 75.0, "johndoe": 25.0},
+        "grand_total": 100,
+    }
+
+
+def test_category_breakdown_excludes_bots_strictly():
+    """Los bots se separan de los humanos y nunca entran en su desglose."""
+    counts = {
+        "ana": {CategoryEnum.FRONTEND: 10, CategoryEnum.BACKEND: 5},
+        "dependabot[bot]": {CategoryEnum.BACKEND: 4},
+    }
+
+    breakdown = CategoryBreakdown.from_counts(
+        counts,
+        bot_usernames={"dependabot[bot]"},
     )
-    # El informe serializa sin errores y conserva el título del grupo.
-    json_out = pdf.model_dump_json()
-    assert '"title": "Análisis contribución trabajo (Grupo)"' in json_out
-    assert '"assigned_name": "Ana Pérez"' in json_out
+
+    assert set(breakdown.humans) == {"ana"}
+    assert breakdown.humans["ana"][CategoryEnum.FRONTEND] == 10
+    assert breakdown.bots == {"dependabot[bot]": 4}
+    assert breakdown.to_dict() == {
+        "humans": {"ana": {"frontend": 10, "backend": 5}},
+        "bots": {"dependabot[bot]": 4},
+    }
+
+    with pytest.raises(ValidationError):
+        CategoryBreakdown(
+            humans={"dependabot[bot]": {CategoryEnum.BACKEND: 1}},
+            bots={"dependabot[bot]": 1},
+        )
+
+    with pytest.raises(ValidationError):
+        CategoryBreakdown(humans={"ana": {"categoria_inventada": 1}}, bots={})
+
+
+def test_person_narrative_uses_only_assigned_name():
+    """La narrativa no filtra username ni email crudos al texto."""
+    author = IdentityMapping(
+        username="octocat-raw",
+        assigned_name="Ana Pérez",
+        email="raw-email@example.com",
+    )
+
+    narrative = PersonNarrative.from_contributor(author, total_contribution=1234)
+
+    assert narrative.assigned_name == "Ana Pérez"
+    assert narrative.contributions_summary == "Ana Pérez: 1234 cambios"
+    assert "octocat-raw" not in narrative.contributions_summary
+    assert "raw-email@example.com" not in narrative.contributions_summary
+
+    with pytest.raises(ValidationError):
+        PersonNarrative(
+            assigned_name="Ana Pérez",
+            contributions_summary="Ana Pérez: 1234 cambios",
+            username="octocat-raw",
+        )
+
+
+def test_final_pdf_report_contract():
+    """FinalPdfReport exige título, subtítulo y narrativas por persona."""
+    narrative = PersonNarrative(
+        assigned_name="Ana Pérez",
+        contributions_summary="Ana Pérez: 1234 cambios",
+    )
+
+    report = FinalPdfReport(
+        title="Análisis contribución de trabajo (Equipo Alpha)",
+        subtitle="(Ana Pérez)",
+        author_data=[narrative],
+    )
+
+    assert report.title == "Análisis contribución de trabajo (Equipo Alpha)"
+    assert report.subtitle == "(Ana Pérez)"
+    assert report.to_dict() == {
+        "title": "Análisis contribución de trabajo (Equipo Alpha)",
+        "subtitle": "(Ana Pérez)",
+        "author_data": [
+            {
+                "assigned_name": "Ana Pérez",
+                "contributions_summary": "Ana Pérez: 1234 cambios",
+            }
+        ],
+    }

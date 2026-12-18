@@ -1,14 +1,26 @@
-"""Cargador de configuración YAML validado con Pydantic."""
+"""Cargador de configuración YAML validado con Pydantic v2."""
 
 from pathlib import Path
 
 import pytest
-import yaml
+from pydantic import ValidationError
 
-from repo_contrib.config import ConfigLoader
+from repo_contrib.config import BotConfig, CategorySchema, ConfigLoader
+from repo_contrib.models import CategoryEnum
 
 
-def test_load_categories_from_yaml(tmp_path):
+def test_load_from_yaml_accepts_path(config_path: Path):
+    """El cargador acepta un Path y lee el YAML real del proyecto."""
+    config = ConfigLoader.load_from_yaml(config_path)
+
+    assert len(config.categories) == 5
+    assert {category.name for category in config.categories} == set(CategoryEnum)
+    assert all(category.weight_multiplier == 1.0 for category in config.categories)
+    assert any(bot.username == "dependabot[bot]" for bot in config.bots)
+
+
+def test_load_from_yaml_accepts_string_path(tmp_path: Path):
+    """También acepta una ruta en formato str, como la que entrega un CLI."""
     path = tmp_path / "config.yaml"
     path.write_text(
         """
@@ -16,63 +28,120 @@ categories:
   - name: frontend
     description: Interfaz de usuario.
     weight_multiplier: 2.0
-  - name: backend
-    description: Servicios y APIs.
-    weight_multiplier: 1.0
 bots:
-  - username: dependabot[bot]
-    is_bot: true
   - username: claude-*
     is_bot: true
-"""
+""",
+        encoding="utf-8",
     )
 
-    config = ConfigLoader.load_from_yaml(path.read_text())
-    assert len(config.categories) == 2
+    config = ConfigLoader.load_from_yaml(str(path))
+
+    assert len(config.categories) == 1
+    assert config.categories[0].name == CategoryEnum.FRONTEND
+    assert config.categories[0].description == "Interfaz de usuario."
     assert config.categories[0].weight_multiplier == 2.0
-    assert config.categories[1].weight_multiplier == 1.0
-    assert len(config.bots) == 2
-    assert config.bots[0].username == "dependabot[bot]"
-    assert config.bots[1].username == "claude-*"
+    assert config.bots[0].username == "claude-*"
+    assert config.bots[0].is_bot is True
 
 
-def test_load_categories_from_yaml_defaults(tmp_path):
-    """Sin campos explícitos, el loader aplica nombres y multiplicadores por defecto."""
-    path = tmp_path / "min.yaml"
-    path.write_text(
-        """
-categories:
-  - name: frontend
-  - name: backend
-  - name: conexiones_api_servidores
-  - name: limpieza_datos
-  - name: ml_ia_automatizaciones
-"""
-    )
+def test_load_from_yaml_applies_defaults(minimal_config_yaml: Path):
+    """Descripción y multiplicador tienen defaults; las 5 categorías son válidas."""
+    config = ConfigLoader.load_from_yaml(minimal_config_yaml)
 
-    config = ConfigLoader.load_from_yaml(path.read_text())
-    assert len(config.categories) == 5
-    assert all(cat.weight_multiplier == 1.0 for cat in config.categories)
-    assert all(cat.name in {
-        "frontend",
-        "backend",
-        "conexiones_api_servidores",
-        "limpieza_datos",
-        "ml_ia_automatizaciones",
-    } for cat in config.categories)
+    assert [category.name for category in config.categories] == list(CategoryEnum)
+    assert all(category.description == "" for category in config.categories)
+    assert all(category.weight_multiplier == 1.0 for category in config.categories)
+    assert config.bots == []
 
 
-def test_load_categories_from_yaml_rejects_unknown_category(tmp_path):
-    """Un nombre de categoría desconocido debe ser rechazado por el modelo."""
+def test_load_from_yaml_rejects_unknown_category(tmp_path: Path):
+    """Una categoría fuera de CategoryEnum rompe la validación."""
     path = tmp_path / "bad.yaml"
     path.write_text(
         """
 categories:
   - name: base_de_datos
-    description: Base de datos.
-    weight_multiplier: 1.0
-"""
+    description: No permitida.
+""",
+        encoding="utf-8",
     )
 
-    with pytest.raises(ValueError):
-        ConfigLoader.load_from_yaml(path.read_text())
+    with pytest.raises(ValidationError):
+        ConfigLoader.load_from_yaml(path)
+
+
+def test_load_from_yaml_rejects_unknown_keys(tmp_path: Path):
+    """El esquema es estricto: las claves no declaradas se rechazan."""
+    path = tmp_path / "bad.yaml"
+    path.write_text(
+        """
+categories: []
+bots: []
+excluded_authors: []
+""",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValidationError):
+        ConfigLoader.load_from_yaml(path)
+
+
+def test_load_from_yaml_rejects_duplicate_categories(tmp_path: Path):
+    """No se permite repetir una categoría dentro del mismo YAML."""
+    path = tmp_path / "duplicated.yaml"
+    path.write_text(
+        """
+categories:
+  - name: frontend
+  - name: frontend
+""",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValidationError):
+        ConfigLoader.load_from_yaml(path)
+
+
+def test_category_schema_rejects_unknown_name():
+    """CategorySchema valida el nombre contra las 5 categorías exactas."""
+    with pytest.raises(ValidationError):
+        CategorySchema(name="base_de_datos", description="No permitida.")
+
+
+def test_bot_config_defaults_and_matching(config_path: Path):
+    """Los patrones de bots distinguen literales y comodines."""
+    bot = BotConfig(username="claude-*")
+
+    assert bot.is_bot is True
+    assert bot.matches("claude-3") is True
+    assert bot.matches("copilot-chat") is False
+
+    config = ConfigLoader.load_from_yaml(config_path)
+
+    assert config.is_bot("dependabot[bot]") is True
+    assert config.is_bot("claude-3") is True
+    assert config.is_bot("copilot-chat") is True
+    assert config.is_bot("ana-dev") is False
+
+
+def test_bot_matching_detects_known_bots_without_false_negatives(config_path: Path):
+    """claude, claudedev[bot], copilot y cualquier *[bot]* se detectan como bot."""
+    config = ConfigLoader.load_from_yaml(config_path)
+
+    assert config.is_bot("claude") is True
+    assert config.is_bot("claude-3") is True
+    assert config.is_bot("claudedev[bot]") is True
+    assert config.is_bot("copilot") is True
+    assert config.is_bot("copilot-swe-agent[bot]") is True
+    assert config.is_bot("github copilot") is True
+    assert config.is_bot("dependabot[bot]") is True
+    assert config.is_bot("renovate[bot]") is True
+    assert config.is_bot("github-actions[bot]") is True
+    assert config.is_bot("cualquier-cuenta[bot]") is True
+    assert config.is_bot("ana-dev") is False
+
+    wildcard = BotConfig(username="claude*")
+    assert wildcard.matches("claude") is True
+    assert wildcard.matches("claudedev[bot]") is True
+    assert wildcard.matches("ana-dev") is False
