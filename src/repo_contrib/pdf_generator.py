@@ -11,6 +11,8 @@ from pathlib import Path
 from fpdf import FPDF
 from pydantic import BaseModel, ConfigDict, Field
 
+from repo_contrib.colors import RGB, ContributorColorAssigner
+from repo_contrib.donut import DonutSlice, donut_block_height, draw_donut_block
 from repo_contrib.models import CategoryEnum, PersonNarrative
 from repo_contrib.percentage_engine import AnalysisResult
 
@@ -26,6 +28,17 @@ CATEGORY_LABELS: dict[CategoryEnum, str] = {
     CategoryEnum.DATA_CLEANUP: "Limpieza de datos",
     CategoryEnum.ML_IA_AUTOMATIZACIONES: "ML, IA y automatizaciones",
 }
+
+CATEGORY_SHORT_LABELS: dict[CategoryEnum, str] = {
+    CategoryEnum.FRONTEND: "Frontend",
+    CategoryEnum.BACKEND: "Backend",
+    CategoryEnum.CONNECTIONS_API_SERVERS: "API",
+    CategoryEnum.DATA_CLEANUP: "Datos",
+    CategoryEnum.ML_IA_AUTOMATIZACIONES: "ML/IA",
+}
+
+GLOBAL_CENTER_LABEL = "100 %"
+FALLBACK_COLOR: RGB = (107, 114, 128)
 
 METHODOLOGY_PARAGRAPHS: tuple[str, ...] = (
     (
@@ -138,6 +151,11 @@ class ReportContent(BaseModel):
     section2_blocks: list[ReportCategoryBlock] = Field(default_factory=list)
     section3_title: str = SECTION3_TITLE
     section3_narratives: list[ReportNarrativeBlock] = Field(default_factory=list)
+    color_by_name: dict[str, tuple[int, int, int]] = Field(default_factory=dict)
+
+
+def _color_of(report: ReportContent, name: str) -> RGB:
+    return report.color_by_name.get(name, FALLBACK_COLOR)
 
 
 def category_label(category: CategoryEnum) -> str:
@@ -228,6 +246,16 @@ def build_report_content(
         for narrative in ordered_narratives
     ]
 
+    human_roster = [row.display_name for row in section1_rows if not row.is_bot]
+    human_roster += [
+        share.assigned_name
+        for shares in analysis.section2.categories.values()
+        for share in shares
+    ]
+    human_roster += [narrative.assigned_name for narrative in narratives]
+    bot_roster = [row.display_name for row in section1_rows if row.is_bot]
+    color_by_name = ContributorColorAssigner(human_roster, bot_roster).as_mapping()
+
     return ReportContent(
         group_name=clean_group,
         title=title,
@@ -242,6 +270,7 @@ def build_report_content(
         section2_blocks=blocks,
         section3_title=SECTION3_TITLE,
         section3_narratives=narrative_blocks,
+        color_by_name=color_by_name,
     )
 
 
@@ -353,6 +382,10 @@ def render_pdf(report: ReportContent, output_path: Path | str) -> Path:
         writer.paragraph(paragraph, size=9.5, line_height=5, space_after=1.5)
     pdf.ln(2)
 
+    if report.section1_rows:
+        heading_height = 7 + 1.5 + 5 + 1.5
+        if pdf.will_page_break(heading_height + donut_block_height(len(report.section1_rows))):
+            pdf.add_page()
     writer.paragraph(
         report.section1_title,
         size=13.5,
@@ -375,6 +408,21 @@ def render_pdf(report: ReportContent, output_path: Path | str) -> Path:
         space_after=1.5,
     )
     if report.section1_rows:
+        draw_donut_block(
+            pdf,
+            family,
+            [
+                DonutSlice(
+                    label=row.display_name,
+                    value=row.percentage,
+                    color=_color_of(report, row.display_name),
+                    value_text=f"{row.percentage:.2f} %",
+                )
+                for row in report.section1_rows
+            ],
+            center_label=GLOBAL_CENTER_LABEL,
+        )
+        pdf.ln(2)
         widths = (70.0, 25.0, 40.0, 20.0, 25.0)
         writer.table_row(
             ("Contribuidor", "% Global", "Líneas (+/-)", "Commits", "PRs"),
@@ -404,6 +452,10 @@ def render_pdf(report: ReportContent, output_path: Path | str) -> Path:
         space_after=1.5,
     )
     for block in report.section2_blocks:
+        if block.rows:
+            title_height = 5.5 + 1.0
+            if pdf.will_page_break(title_height + donut_block_height(len(block.rows))):
+                pdf.add_page()
         writer.paragraph(
             f"{block.label} — {block.total_lines} líneas humanas",
             size=10.5,
@@ -412,6 +464,21 @@ def render_pdf(report: ReportContent, output_path: Path | str) -> Path:
             space_after=1,
         )
         if block.rows:
+            draw_donut_block(
+                pdf,
+                family,
+                [
+                    DonutSlice(
+                        label=row.assigned_name,
+                        value=row.percentage,
+                        color=_color_of(report, row.assigned_name),
+                        value_text=f"{row.percentage:.2f} %",
+                    )
+                    for row in block.rows
+                ],
+                center_label=CATEGORY_SHORT_LABELS[block.category],
+            )
+            pdf.ln(2)
             widths2 = (90.0, 45.0, 45.0)
             writer.table_row(
                 ("Contribuidor", "% Categoría", "Líneas"),
@@ -446,6 +513,13 @@ def render_pdf(report: ReportContent, output_path: Path | str) -> Path:
     )
     if report.section3_narratives:
         for item in report.section3_narratives:
+            if pdf.will_page_break(5.5):
+                pdf.add_page()
+            accent_y = pdf.get_y()
+            color = _color_of(report, item.assigned_name)
+            pdf.set_fill_color(*color)
+            pdf.circle(pdf.l_margin + 1.8, accent_y + 2.75, 1.8, style="F")
+            pdf.set_x(pdf.l_margin + 5.0)
             writer.paragraph(
                 item.assigned_name,
                 size=11,

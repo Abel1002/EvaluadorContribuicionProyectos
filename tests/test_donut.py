@@ -1,11 +1,13 @@
-"""Tests del donut vectorial con fpdf2 y sus casos límite (ISSUE-07)."""
+﻿"""Tests del donut vectorial con fpdf2 y sus casos lÃ­mite (ISSUE-07)."""
 
 from __future__ import annotations
 
 import pytest
 from fpdf import FPDF
+
 from repo_contrib.colors import PALETTE
 from repo_contrib.donut import DonutSlice, draw_donut, draw_donut_block, slice_spans
+from repo_contrib.pdf_generator import _configure_fonts
 
 
 class SpyPdf(FPDF):
@@ -15,6 +17,7 @@ class SpyPdf(FPDF):
         super().__init__(format="A4")
         self.set_margins(15, 15, 15)
         self.set_auto_page_break(auto=True, margin=15)
+        self.family = _configure_fonts(self)
         self.polygon_calls = 0
         self.circle_calls: list[float] = []
         self.add_page()
@@ -63,8 +66,8 @@ def test_full_ring_draws_filled_circle_plus_white_hole():
 
     draw_donut(
         pdf,
-        "Helvetica",
-        [_slice("Ana Pérez", 100.0)],
+        pdf.family,
+        [_slice("Ana PÃ©rez", 100.0)],
         center_label="100 %",
         center_x=60.0,
         center_y=80.0,
@@ -82,8 +85,8 @@ def test_multiple_slices_draw_polygons_and_white_hole():
 
     draw_donut(
         pdf,
-        "Helvetica",
-        [_slice("Ana Pérez", 60.0), _slice("Luis Gómez", 40.0, PALETTE[1])],
+        pdf.family,
+        [_slice("Ana PÃ©rez", 60.0), _slice("Luis GÃ³mez", 40.0, PALETTE[1])],
         center_label="100 %",
         center_x=60.0,
         center_y=80.0,
@@ -99,8 +102,8 @@ def test_tiny_share_is_still_drawn_as_polygon():
 
     draw_donut(
         pdf,
-        "Helvetica",
-        [_slice("Ana Pérez", 99.5), _slice("Luis Gómez", 0.5, PALETTE[1])],
+        pdf.family,
+        [_slice("Ana PÃ©rez", 99.5), _slice("Luis GÃ³mez", 0.5, PALETTE[1])],
         center_label="100 %",
         center_x=60.0,
         center_y=80.0,
@@ -116,8 +119,8 @@ def test_block_without_activity_draws_nothing():
 
     drawn = draw_donut_block(
         pdf,
-        "Helvetica",
-        [_slice("Ana Pérez", 0.0), _slice("Luis Gómez", 0.0, PALETTE[1])],
+        pdf.family,
+        [_slice("Ana PÃ©rez", 0.0), _slice("Luis GÃ³mez", 0.0, PALETTE[1])],
         center_label="Frontend",
     )
 
@@ -133,11 +136,12 @@ def test_block_moves_to_new_page_instead_of_splitting():
 
     drawn = draw_donut_block(
         pdf,
-        "Helvetica",
-        [_slice("Ana Pérez", 60.0), _slice("Luis Gómez", 40.0, PALETTE[1])],
+        pdf.family,
+        [_slice("Ana PÃ©rez", 60.0), _slice("Luis GÃ³mez", 40.0, PALETTE[1])],
         center_label="Backend",
     )
 
     assert drawn is True
     assert pdf.page == 2
     assert pdf.get_y() < pdf.h / 2
+

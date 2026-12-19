@@ -7,10 +7,10 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
-from repo_contrib.colors import BOT_GREYS, PALETTE, ContributorColorAssigner
-from repo_contrib.donut import DonutSlice
 
 from repo_contrib import pdf_generator
+from repo_contrib.colors import BOT_GREYS, PALETTE, ContributorColorAssigner
+from repo_contrib.donut import DonutSlice
 from repo_contrib.ingest_models import (
     AuthorIdentity,
     ChangeType,
